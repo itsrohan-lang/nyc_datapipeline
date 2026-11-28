@@ -17,8 +17,11 @@ PY_FILES="${CODE}/common.py,${CODE}/bronze.py,${CODE}/silver.py,${CODE}/gold.py"
 gcloud storage cp src/*.py "${CODE}/"
 
 cleanup() {
+  local rc=$?
+  trap - EXIT  # do not let this handler mask the original failure
   echo "==> Deleting cluster ${CLUSTER}"
   gcloud dataproc clusters delete "$CLUSTER" --project="$PROJECT_ID" --region="$REGION" --quiet || true
+  exit "$rc"
 }
 trap cleanup EXIT
 
@@ -39,5 +42,5 @@ for step in $STEPS; do
     extra_args+=(-- --batch-days "$SILVER_BATCH_DAYS")
   fi
   gcloud dataproc jobs submit pyspark "${CODE}/${step}.py" --project="$PROJECT_ID" --region="$REGION" \
-    --cluster="$CLUSTER" --py-files="$PY_FILES" --properties="$SPARK_PROPS" "${extra_args[@]}"
+    --cluster="$CLUSTER" --py-files="$PY_FILES" --properties="$SPARK_PROPS" "${extra_args[@]+"${extra_args[@]}"}"
 done
