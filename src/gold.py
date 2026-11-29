@@ -42,11 +42,14 @@ def build_fact(silver_trips: DataFrame, gold_zones: DataFrame) -> DataFrame:
 
 def run(spark: SparkSession, args) -> None:
     paths = LakePaths.from_root(args.lake_root)
+    staging = getattr(args, "gold_stage", False)
+    zones_path = paths.gld_zones_stage if staging else paths.gld_zones
+    trips_path = paths.gld_trips_stage if staging else paths.gld_trips
     if args.only in ("all", "dim"):
-        transform_zones(spark.read.parquet(paths.slv_zones)).write.mode("overwrite").parquet(paths.gld_zones)
+        transform_zones(spark.read.parquet(paths.slv_zones)).write.mode("overwrite").parquet(zones_path)
     if args.only in ("all", "fact"):
-        build_fact(spark.read.parquet(paths.slv_trips), spark.read.parquet(paths.gld_zones)) \
-            .write.option("partitionOverwriteMode", "static").mode("overwrite").partitionBy("pickup_date").parquet(paths.gld_trips)
+        build_fact(spark.read.parquet(paths.slv_trips), spark.read.parquet(zones_path)) \
+            .write.option("partitionOverwriteMode", "static").mode("overwrite").partitionBy("pickup_date").parquet(trips_path)
 
 
 def main(argv=None) -> None:

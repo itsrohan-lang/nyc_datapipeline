@@ -8,7 +8,10 @@ src/
   gold.py          business-ready zones + enriched trips    --only all|fact|dim
   pipeline_all.py  bronze -> silver -> gold in ONE Spark session  (used on the cluster)
   validate.py      row-count checks (fails the job on problems)
-dags/nyc_taxi_dataproc_dag.py   download -> create cluster -> pipeline -> validate -> delete cluster
+  report.py        partial report artifacts + deterministic quality gate
+agents/tools.py                 read-only, secret-scrubbing tools for the agents
+evals/                          offline and saved-log Gemini triage evals
+dags/nyc_taxi_dataproc_dag.py   download -> cluster -> staged pipeline -> validate -> review -> promote -> cleanup
 scripts/                        setup_gcp.sh, run_local.sh, dataproc_once.sh
 .github/workflows/ci-cd.yml     lint + tests + DAG check on every PR/push; deploy code to GCS on main
 ```
@@ -53,7 +56,9 @@ source .env && airflow standalone
 Trigger `nyc_taxi_dataproc`. Params: `month` (`YYYY-MM`) and `force_rebuild` (rebuild even if nothing new).
 Cluster per run: single node, `n2-highmem-8` by default (8 vCPU/64 GB, override `DATAPROC_MACHINE_TYPE`), deleted at the end, plus a 6 h auto-delete TTL as a safety net. Dataproc runs in `asia-south1` to match the bucket (E2 quota is zero there, so use N2). Silver writes 90 pickup days per batch by default (`SILVER_BATCH_DAYS`) to cut repeated Bronze scans.
 
-Every validated run writes `gs://BUCKET/medallion/reports/<run_id>/report.json` with row counts by month, Silver rejection counts by filter, source columns per raw file, Dataproc job ids and the deployed Git SHA. On a failed run, the `triage_failure` agent reads Dataproc job status/driver logs and that report through read-only, secret-scrubbing tools; it returns a structured, advisory `Diagnosis` and never changes data or makes pass/fail decisions. Airflow 3.4 HITL review pauses that task until a human approves or requests a change in the UI. Offline evals: `python -m evals.triage_harness`. Live Gemini evals (no cluster, saved logs only, token counts included): `GEMINI_API_KEY=... python -m evals.live_triage --output evals/last_live.json`.
+Every validated run writes `gs://BUCKET/medallion/reports/<run_id>/report.json` with row counts by month, Silver rejection counts by filter, source columns per raw file, Dataproc job ids, the deployed Git SHA and a deterministic `quality_metrics.gate`. On a failed run, the `triage_failure` agent reads Dataproc job status/driver logs and that report through read-only, secret-scrubbing tools; it returns a structured, advisory `Diagnosis` and never changes data or makes pass/fail decisions.
+
+On a successful run, Gold is first written to `gld_dim_taxi_zones_stage` / `gld_fact_trips_stage`. Two more read-only agents advise in parallel: `check_schema_drift` compares source columns with the canonical trip schema, and `review_data_quality` summarizes the report metrics. Both use Airflow 3.4 HITL review, so a human approves or rejects the advice in the UI. Only after both reviews are approved does `promote_gold` copy staged tables to the live Gold paths — and only if `quality_metrics.gate.passed` is true in the report. The agents never write data and their recommendation is never used as the gate. Offline evals: `python -m evals.triage_harness`. Live Gemini evals (no cluster, saved logs only, token counts included): `GEMINI_API_KEY=... python -m evals.live_triage --output evals/last_live.json`.
 
 ## 4b. Run Airflow on Compute Engine (instead of your laptop)
 

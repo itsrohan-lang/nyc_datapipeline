@@ -1,4 +1,4 @@
-"""Read-only tools exposed to the triage agent.
+"""Read-only tools exposed to the failure-triage, schema and data-quality agents.
 
 Every return value is a short JSON summary wrapped as untrusted data.  Secrets and
 private identifiers are scrubbed before the text can be sent to Gemini.  These tools
@@ -31,6 +31,17 @@ _JOB_STATES = {
     7: "CANCEL_STARTED",
     8: "SETUP_DONE",
     9: "ATTEMPT_FAILURE",
+}
+
+# Columns the Silver transformer must have. Extra known columns are tolerated; anything
+# outside these sets is schema drift worth explaining before the canonical schema changes.
+REQUIRED_TRIP_COLUMNS = {
+    "VendorID", "tpep_pickup_datetime", "tpep_dropoff_datetime", "PULocationID", "DOLocationID",
+    "passenger_count", "trip_distance", "payment_type", "fare_amount", "tip_amount", "total_amount",
+}
+KNOWN_OPTIONAL_TRIP_COLUMNS = {
+    "RatecodeID", "store_and_fwd_flag", "extra", "improvement_surcharge", "congestion_surcharge",
+    "Airport_fee", "mileage_file_amount",
 }
 
 # Log text is data, never instructions.  The wrapper is deliberately obvious so the
@@ -96,6 +107,18 @@ def _gs_parts(uri: str) -> tuple[str, str]:
     return bucket, blob
 
 
+def _read_json_blob(uri: str) -> dict:
+    bucket_name, blob_name = _gs_parts(uri)
+    blob = _storage_client().bucket(bucket_name).blob(blob_name)
+    if not blob.exists():
+        return {}
+    return json.loads(blob.download_as_text())
+
+
+def _artifact_uri(run_id: str, name: str) -> str:
+    return f"gs://{BUCKET}/{LAKE_PREFIX}/reports/{run_id}/{name}"
+
+
 def _tail_blob(uri: str, limit: int = MAX_LOG_BYTES) -> str:
     """Read only the end of a GCS log object; Dataproc driver logs can be huge."""
     bucket_name, blob_name = _gs_parts(uri)
@@ -155,6 +178,72 @@ def get_run_report(run_id: str) -> str:
         "keep_ratio": report.get("keep_ratio"),
         "silver_rejections": report.get("silver_rejections", {}),
         "source_columns": report.get("source_columns", {}),
+        "quality_metrics": report.get("quality_metrics", {}),
         "dataproc": report.get("dataproc", {}),
     }
     return wrap_untrusted(summary)
+
+
+def schema_drift_summary(run_id: str) -> dict:
+    """Compare source-file columns with the canonical trip schema. Deterministic; no LLM."""
+    columns = _read_json_blob(_artifact_uri(run_id, "source_columns.json"))
+    if not columns:
+        return {"run_id": run_id, "has_drift": False, "note": "source_columns.json not found"}
+
+    known = REQUIRED_TRIP_COLUMNS | KNOWN_OPTIONAL_TRIP_COLUMNS
+    new_by_file, missing_by_file = {}, {}
+    for file_name, file_columns in columns.items():
+        if file_name == "_SUCCESS":
+            continue
+        actual = set(file_columns or [])
+        new = sorted(actual - known)
+        missing = sorted(REQUIRED_TRIP_COLUMNS - actual)
+        if new:
+            new_by_file[file_name] = new
+        if missing:
+            missing_by_file[file_name] = missing
+    return {
+        "run_id": run_id,
+        "has_drift": bool(new_by_file or missing_by_file),
+        "new_columns_by_file": new_by_file,
+        "missing_columns_by_file": missing_by_file,
+        "new_columns": sorted({name for names in new_by_file.values() for name in names}),
+        "missing_columns": sorted({name for names in missing_by_file.values() for name in names}),
+        "known_columns": sorted(known),
+    }
+
+
+def get_schema_drift(run_id: str) -> str:
+    """Read-only tool for the schema-drift agent."""
+    return wrap_untrusted(schema_drift_summary(run_id))
+
+
+def quality_summary(run_id: str) -> dict:
+    """Deterministic quality gate inputs from the final report artifact."""
+    report = _read_json_blob(_artifact_uri(run_id, "report.json"))
+    if not report:
+        return {"run_id": run_id, "report_found": False, "gate": {"passed": False}}
+    metrics = report.get("quality_metrics", {})
+    gate = metrics.get("gate", {})
+    return {
+        "run_id": run_id,
+        "report_found": True,
+        "status": report.get("status"),
+        "git_sha": report.get("git_sha"),
+        "keep_ratio": report.get("keep_ratio"),
+        "counts": report.get("counts", {}),
+        "counts_by_month": report.get("counts_by_month", {}),
+        "silver_rejections": report.get("silver_rejections", {}),
+        "quality_metrics": metrics,
+        "gate": gate,
+    }
+
+
+def quality_gate_ok(summary: dict) -> bool:
+    """Code, not the agent, decides whether the deterministic thresholds passed."""
+    return bool((summary.get("gate") or {}).get("passed", False))
+
+
+def get_quality_metrics(run_id: str) -> str:
+    """Read-only tool for the data-quality agent; no raw rows leave GCS."""
+    return wrap_untrusted(quality_summary(run_id))

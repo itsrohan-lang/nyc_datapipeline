@@ -77,3 +77,45 @@ def test_get_dataproc_job_log_reads_only_the_driver_tail(monkeypatch):
     assert summary["state"] == "ERROR"
     assert "OutOfMemoryError" in summary["driver_log_tail"]
     assert "supersecrettokenvalue" not in summary["driver_log_tail"]
+
+
+def test_schema_drift_summary_flags_unknown_column(monkeypatch):
+    known = sorted(tools.REQUIRED_TRIP_COLUMNS | tools.KNOWN_OPTIONAL_TRIP_COLUMNS)
+    monkeypatch.setattr(tools, "_read_json_blob", lambda uri: {
+        "_SUCCESS": [],
+        "year=2025/month=01/part-00000": known + ["cbd_congestion_fee"],
+    })
+
+    summary = tools.schema_drift_summary("scheduled__2025")
+    assert summary["has_drift"] is True
+    assert summary["new_columns"] == ["cbd_congestion_fee"]
+    assert summary["missing_columns"] == []
+    assert "cbd_congestion_fee" in summary["new_columns_by_file"]["year=2025/month=01/part-00000"]
+    assert tools.get_schema_drift("scheduled__2025").startswith(tools.UNTRUSTED_OPEN)
+
+
+def test_schema_drift_summary_accepts_known_optional_columns(monkeypatch):
+    known = sorted(tools.REQUIRED_TRIP_COLUMNS | tools.KNOWN_OPTIONAL_TRIP_COLUMNS)
+    monkeypatch.setattr(tools, "_read_json_blob", lambda uri: {"file.parquet": known})
+
+    assert tools.schema_drift_summary("r")["has_drift"] is False
+
+
+def test_quality_summary_and_gate_use_report_metrics(monkeypatch):
+    report = {
+        "status": "validated",
+        "git_sha": "abc123",
+        "keep_ratio": 0.992,
+        "counts": {"silver_trips": 99},
+        "counts_by_month": {"2025-01": 99},
+        "silver_rejections": {"invalid_distance": 1},
+        "quality_metrics": {"gate": {"passed": True}, "checks": []},
+    }
+    monkeypatch.setattr(tools, "_read_json_blob", lambda uri: report)
+
+    summary = tools.quality_summary("scheduled__2025")
+    assert tools.quality_gate_ok(summary) is True
+    assert summary["keep_ratio"] == 0.992
+    assert summary["silver_rejections"] == {"invalid_distance": 1}
+    parsed = _unwrap(tools.get_quality_metrics("scheduled__2025"))
+    assert parsed["gate"]["passed"] is True

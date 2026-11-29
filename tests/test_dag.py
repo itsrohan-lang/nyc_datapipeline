@@ -26,7 +26,7 @@ def test_dag_loads_and_wiring():
     assert dag is not None
     assert set(dag.task_ids) == {
         "download_new_months", "create_cluster", "run_medallion", "validate_output", "delete_cluster",
-        "triage_failure", "done",
+        "triage_failure", "check_schema_drift", "review_data_quality", "promote_gold", "done",
     }
     delete = dag.get_task("delete_cluster")
     assert "all_done" in str(delete.trigger_rule).lower()
@@ -34,9 +34,15 @@ def test_dag_loads_and_wiring():
     triage = dag.get_task("triage_failure")
     assert "one_failed" in str(triage.trigger_rule).lower()
     assert {"create_cluster", "run_medallion", "validate_output"} <= triage.upstream_task_ids
-    if getattr(triage, "custom_operator_name", None) == "@task.agent":  # Airflow 3 + Common AI
-        assert triage.enable_hitl_review is True
-    assert {"validate_output", "delete_cluster"} == dag.get_task("done").upstream_task_ids
+    for task_id in ("triage_failure", "check_schema_drift", "review_data_quality"):
+        agent = dag.get_task(task_id)
+        if getattr(agent, "custom_operator_name", None) == "@task.agent":  # Airflow 3 + Common AI
+            assert agent.enable_hitl_review is True
+    assert {"validate_output"} == dag.get_task("check_schema_drift").upstream_task_ids
+    assert {"validate_output"} == dag.get_task("review_data_quality").upstream_task_ids
+    promote = dag.get_task("promote_gold")
+    assert {"check_schema_drift", "review_data_quality"} == promote.upstream_task_ids
+    assert {"validate_output", "delete_cluster", "promote_gold"} == dag.get_task("done").upstream_task_ids
 
 
 def test_delete_cluster_arg_is_templated():
@@ -48,3 +54,63 @@ def test_delete_cluster_arg_is_templated():
     assert "op_args" in cleanup.template_fields  # Airflow renders this at runtime
     cleanup.render_template_fields({"ts_nodash": "20260115T060000"})
     assert cleanup.op_args == ("nyc-taxi-20260115t060000",)
+
+
+def test_copy_staged_gold_replaces_live_tables_and_marks_complete():
+    from dags import nyc_taxi_dataproc_dag as mod
+
+    class Blob:
+        def __init__(self, name):
+            self.name = name
+            self.deleted = False
+
+        def delete(self):
+            self.deleted = True
+
+    class Marker:
+        def __init__(self, bucket, name):
+            self.bucket = bucket
+            self.name = name
+
+        def upload_from_string(self, body):
+            self.bucket.markers.append(self.name)
+
+    class FakeBucket:
+        def __init__(self):
+            self.copied = []
+            self.markers = []
+
+        def copy_blob(self, blob, destination, name):
+            self.copied.append(name)
+
+        def blob(self, name):
+            return Marker(self, name)
+
+    class FakeClient:
+        def __init__(self, blobs):
+            self.blobs = blobs
+
+        def list_blobs(self, bucket, prefix=None):
+            return [b for b in self.blobs if b.name.startswith(prefix or "")]
+
+    staged = [
+        Blob("medallion/gold/gld_dim_taxi_zones_stage/part-0.parquet"),
+        Blob("medallion/gold/gld_dim_taxi_zones_stage/_SUCCESS"),
+        Blob("medallion/gold/gld_fact_trips_stage/pickup_date=2025-01-01/part-0.parquet"),
+    ]
+    old = [
+        Blob("medallion/gold/gld_dim_taxi_zones/old.parquet"),
+        Blob("medallion/gold/gld_fact_trips/old.parquet"),
+    ]
+    bucket = FakeBucket()
+    mod.copy_staged_gold(FakeClient(staged + old), bucket, "medallion")
+
+    assert all(blob.deleted for blob in old)
+    assert bucket.copied == [
+        "medallion/gold/gld_dim_taxi_zones/part-0.parquet",
+        "medallion/gold/gld_fact_trips/pickup_date=2025-01-01/part-0.parquet",
+    ]
+    assert bucket.markers == [
+        "medallion/gold/gld_dim_taxi_zones/_SUCCESS",
+        "medallion/gold/gld_fact_trips/_SUCCESS",
+    ]

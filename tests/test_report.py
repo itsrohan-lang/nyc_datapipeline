@@ -85,3 +85,28 @@ def test_final_report_contains_counts_columns_jobs_and_git_sha(spark, tmp_path):
     assert saved["git_sha"] == "abc123"
     assert saved["dataproc"]["jobs"] == {"medallion": "medallion", "validate": "validate"}
     assert saved["keep_ratio"] == 0.8
+    assert saved["quality_metrics"]["gate"]["failed_checks"] == ["keep_ratio"]
+    assert saved["gold_stage"] == {}
+
+
+def test_quality_metrics_gate_uses_only_counts():
+    metrics = report.quality_metrics(
+        counts={"bronze_trips": 100, "silver_trips": 95, "gold_trips": 95, "gold_zones": 3},
+        keep_ratio=0.95,
+        silver_rejections={"invalid_distance": 4, "missing_timestamps": 1},
+        counts_by_month={"2025-01": 95},
+    )
+    assert metrics["gate"] == {"passed": True, "failed_checks": []}
+    assert metrics["rejection_rate"] == 0.05
+    assert metrics["silver_rejections_total"] == 5
+
+    bad = report.quality_metrics(
+        counts={"bronze_trips": 100, "silver_trips": 50, "gold_trips": 50, "gold_zones": 0},
+        keep_ratio=0.5,
+        silver_rejections={"invalid_distance": 50},
+        counts_by_month={},
+    )
+    assert bad["gate"]["passed"] is False
+    assert set(bad["gate"]["failed_checks"]) == {
+        "non_empty_outputs", "keep_ratio", "rejection_rate", "months_present",
+    }

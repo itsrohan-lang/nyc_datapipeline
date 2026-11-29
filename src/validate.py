@@ -25,12 +25,18 @@ def main(argv=None) -> None:
     parser.set_defaults(lake_root=DEFAULT_LAKE_ROOT)
     parser.add_argument("--min-keep-ratio", type=float, default=0.90)
     parser.add_argument("--validate-job-id", default="", help="Dataproc job id for this validation job")
+    parser.add_argument("--gold-stage", action="store_true", help="Validate the staged Gold tables instead of live tables")
     args = parser.parse_args(argv)
 
 
     spark = get_spark("nyc-taxi-validate")
     try:
         paths = LakePaths.from_root(args.lake_root)
+        gold_trips_path = paths.gld_trips_stage if args.gold_stage else paths.gld_trips
+        gold_zones_path = paths.gld_zones_stage if args.gold_stage else paths.gld_zones
+        gold_stage = (
+            {"trips": gold_trips_path, "zones": gold_zones_path} if args.gold_stage else None
+        )
         fs_path = spark._jvm.org.apache.hadoop.fs.Path
         conf = spark._jsc.hadoopConfiguration()
 
@@ -57,8 +63,8 @@ def main(argv=None) -> None:
             "bronze_trips": count_rows(paths.brz_trips),
             "bronze_trips_in_scope": count_bronze_in_scope(paths.brz_trips),
             "silver_trips": count_rows(paths.slv_trips),
-            "gold_trips": count_rows(paths.gld_trips),
-            "gold_zones": count_rows(paths.gld_zones),
+            "gold_trips": count_rows(gold_trips_path),
+            "gold_zones": count_rows(gold_zones_path),
         }
         print(counts)
         keep = evaluate(counts, args.min_keep_ratio)
@@ -75,7 +81,8 @@ def main(argv=None) -> None:
             cluster_name=args.cluster_name,
             medallion_job_id=args.medallion_job_id,
             validate_job_id=args.validate_job_id,
-            gold_trips=spark.read.parquet(paths.gld_trips),
+            gold_trips=spark.read.parquet(gold_trips_path),
+            gold_stage=gold_stage,
         )
     finally:
         spark.stop()

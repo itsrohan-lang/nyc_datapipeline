@@ -21,6 +21,8 @@ class LakePaths:
     slv_zones: str
     gld_zones: str
     gld_trips: str
+    gld_zones_stage: str
+    gld_trips_stage: str
 
     @classmethod
     def from_root(cls, lake_root: str) -> LakePaths:
@@ -33,6 +35,8 @@ class LakePaths:
             slv_zones=f"{root}/silver/slv_taxi_zones",
             gld_zones=f"{root}/gold/gld_dim_taxi_zones",
             gld_trips=f"{root}/gold/gld_fact_trips",
+            gld_zones_stage=f"{root}/gold/gld_dim_taxi_zones_stage",
+            gld_trips_stage=f"{root}/gold/gld_fact_trips_stage",
         )
 
 
@@ -69,4 +73,8 @@ def base_parser(description: str) -> argparse.ArgumentParser:
     parser.add_argument("--region", default="", help="Dataproc region recorded in the run report")
     parser.add_argument("--cluster-name", default="", help="Dataproc cluster recorded in the run report")
     parser.add_argument("--medallion-job-id", default="", help="Dataproc job id recorded in the run report")
+    parser.add_argument(
+        "--gold-stage", action="store_true",
+        help="Write Gold to *_stage tables; a separate code gate promotes them after review",
+    )
     return parser

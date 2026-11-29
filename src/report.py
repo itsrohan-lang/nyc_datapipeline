@@ -17,6 +17,14 @@ SOURCE_COLUMNS_FILE = "source_columns.json"
 REJECTIONS_FILE = "silver_rejections.json"
 REPORT_FILE = "report.json"
 
+# Deterministic gates. An agent may explain a failure, but only this code decides pass/fail.
+QUALITY_LIMITS = {
+    "min_keep_ratio": 0.90,
+    "max_rejection_rate": 0.10,
+    "min_gold_zones": 1,
+    "min_months": 1,
+}
+
 
 def report_dir(lake_root: str, run_id: str) -> str:
     return f"{lake_root.rstrip('/')}/reports/{run_id}"
@@ -148,6 +156,54 @@ def write_silver_rejections(
     _write_json(spark, artifact_path(lake_root, run_id, REJECTIONS_FILE), counts)
 
 
+def quality_metrics(
+    counts: dict[str, int],
+    keep_ratio: float,
+    silver_rejections: dict[str, int],
+    counts_by_month: dict[str, int],
+    limits: dict[str, float] | None = None,
+) -> dict:
+    """Compute gate inputs from counts only. No LLM, raw rows or human input involved."""
+    cfg = dict(QUALITY_LIMITS)
+    cfg.update(limits or {})
+    in_scope = counts.get("bronze_trips_in_scope", counts.get("bronze_trips", 0))
+    rejected = sum(int(value or 0) for value in silver_rejections.values())
+    rejection_rate = rejected / in_scope if in_scope else 1.0
+    non_empty = (
+        counts.get("bronze_trips", 0) > 0
+        and counts.get("silver_trips", 0) > 0
+        and counts.get("gold_trips", 0) > 0
+        and counts.get("gold_zones", 0) >= cfg["min_gold_zones"]
+    )
+    checks = [
+        {"name": "non_empty_outputs", "passed": non_empty, "detail": counts},
+        {
+            "name": "keep_ratio",
+            "passed": keep_ratio >= cfg["min_keep_ratio"],
+            "detail": {"keep_ratio": round(keep_ratio, 6), "minimum": cfg["min_keep_ratio"]},
+        },
+        {
+            "name": "rejection_rate",
+            "passed": rejection_rate <= cfg["max_rejection_rate"],
+            "detail": {"rejection_rate": round(rejection_rate, 6), "maximum": cfg["max_rejection_rate"]},
+        },
+        {
+            "name": "months_present",
+            "passed": len(counts_by_month) >= cfg["min_months"],
+            "detail": {"months": len(counts_by_month), "minimum": cfg["min_months"]},
+        },
+    ]
+    failed = [check["name"] for check in checks if not check["passed"]]
+    return {
+        "limits": cfg,
+        "rejection_rate": round(rejection_rate, 6),
+        "silver_rejections_total": rejected,
+        "months": len(counts_by_month),
+        "checks": checks,
+        "gate": {"passed": not failed, "failed_checks": failed},
+    }
+
+
 def monthly_counts(gold_trips: DataFrame) -> dict[str, int]:
     rows = (
         gold_trips.select(F.date_format("pickup_at", "yyyy-MM").alias("month"))
@@ -172,8 +228,13 @@ def write_final_report(
     medallion_job_id: str,
     validate_job_id: str = "",
     gold_trips: DataFrame | None = None,
+    gold_stage: dict | None = None,
 ) -> dict:
     report_path = artifact_path(lake_root, run_id, REPORT_FILE)
+    root = lake_root.rstrip("/")
+    rejections = _read_json(spark, artifact_path(lake_root, run_id, REJECTIONS_FILE))
+    source_columns = _read_json(spark, artifact_path(lake_root, run_id, SOURCE_COLUMNS_FILE))
+    counts_by_month = monthly_counts(gold_trips or spark.read.parquet(f"{root}/gold/gld_fact_trips"))
     payload = {
         "run_id": run_id,
         "status": "validated",
@@ -181,9 +242,11 @@ def write_final_report(
         "git_sha": git_sha,
         "counts": counts,
         "keep_ratio": round(keep_ratio, 6),
-        "counts_by_month": monthly_counts(gold_trips or spark.read.parquet(f"{lake_root.rstrip('/')}/gold/gld_fact_trips")),
-        "silver_rejections": _read_json(spark, artifact_path(lake_root, run_id, REJECTIONS_FILE)),
-        "source_columns": _read_json(spark, artifact_path(lake_root, run_id, SOURCE_COLUMNS_FILE)),
+        "counts_by_month": counts_by_month,
+        "silver_rejections": rejections,
+        "source_columns": source_columns,
+        "quality_metrics": quality_metrics(counts, keep_ratio, rejections, counts_by_month),
+        "gold_stage": gold_stage or {},
         "dataproc": {
             "project_id": project_id,
             "region": region,
