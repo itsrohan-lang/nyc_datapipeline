@@ -49,6 +49,16 @@ if [ "$INSTALLED_VERSION" != "$AIRFLOW_VERSION" ]; then
     --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${CONSTRAINTS_PY}.txt"
 fi
 
+# Stable JWT secret: api-server, scheduler and task supervisors must verify the same token.
+JWT_SECRET_FILE=/etc/airflow_jwt_secret
+if [ ! -s "$JWT_SECRET_FILE" ]; then
+  umask 077
+  python3 -c 'import secrets; print(secrets.token_hex(32))' > "$JWT_SECRET_FILE"
+  chown airflow:airflow "$JWT_SECRET_FILE"
+  chmod 600 "$JWT_SECRET_FILE"
+fi
+JWT_SECRET="$(cat "$JWT_SECRET_FILE")"
+
 cat > /etc/airflow.env <<EOF
 AIRFLOW_HOME=${AF_HOME}
 AIRFLOW__CORE__DAGS_FOLDER=${AF_HOME}/dags
@@ -60,6 +70,7 @@ GCS_BUCKET=${BUCKET}
 DATAPROC_REGION=${REGION}
 GOOGLE_CLOUD_PROJECT=${PROJECT_ID}
 GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION}
+AIRFLOW__API_AUTH__JWT_SECRET=${JWT_SECRET}
 AIRFLOW_CONN_PYDANTICAI_VERTEX_DEFAULT='{"conn_type":"pydanticai_vertex","extra":{"model":"${PYDANTICAI_MODEL}","project":"${PROJECT_ID}","location":"${VERTEX_LOCATION}"}}'
 EOF
 
