@@ -31,8 +31,10 @@ jobs:
           python-version: "3.11"
       - name: Install Airflow + Google provider (pinned by Airflow's constraints)
         run: |
-          pip install pytest "apache-airflow==2.10.5" apache-airflow-providers-google apache-airflow-providers-openlineage \
-            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt"
+          pip install pytest "apache-airflow==3.4.0" \
+            apache-airflow-providers-google apache-airflow-providers-standard apache-airflow-providers-openlineage \
+            "apache-airflow-providers-common-ai[google]" "pydantic-ai-slim[google]" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.11.txt"
       - run: airflow db migrate
       - run: pytest -q tests/test_dag.py
     env:
@@ -58,5 +60,10 @@ jobs:
         run: |
           gcloud storage cp src/*.py "gs://${BUCKET}/code/${GITHUB_SHA}/"
           gcloud storage cp src/*.py "gs://${BUCKET}/code/latest/"
-      - name: Publish DAGs (the Airflow VM pulls them every minute)
-        run: gcloud storage cp dags/*.py "gs://${BUCKET}/dags/"
+          printf '%s\n' "${GITHUB_SHA}" > git_sha.txt
+          gcloud storage cp git_sha.txt "gs://${BUCKET}/code/${GITHUB_SHA}/git_sha.txt"
+          gcloud storage cp git_sha.txt "gs://${BUCKET}/code/latest/git_sha.txt"
+      - name: Publish DAGs and agent tools (the Airflow VM pulls them every minute)
+        run: |
+          gcloud storage cp dags/*.py "gs://${BUCKET}/dags/"
+          gcloud storage cp agents/*.py "gs://${BUCKET}/agents/"

@@ -11,6 +11,10 @@ ZONE="${VM_ZONE:-${REGION}-a}"
 VM="${VM_NAME:-airflow-vm}"
 MACHINE="${VM_MACHINE_TYPE:-n2-standard-2}"   # 2 vCPU / 8 GB; E2 quota is 0 in asia-south1
 SA_NAME="airflow-runner"
+METADATA="project-id=${PROJECT_ID},bucket=${BUCKET},region=${REGION}"
+if [ -n "${GEMINI_API_KEY:-}" ]; then
+  METADATA="${METADATA},gemini-api-key=${GEMINI_API_KEY}"
+fi
 
 gcloud config set project "$PROJECT_ID" >/dev/null
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
@@ -35,7 +39,7 @@ echo "==> Creating VM ${VM} in ${ZONE}"
 if gcloud compute instances describe "$VM" --zone="$ZONE" >/dev/null 2>&1; then
   echo "    VM already exists; re-running its startup script"
   gcloud compute instances add-metadata "$VM" --zone="$ZONE" \
-    --metadata="project-id=${PROJECT_ID},bucket=${BUCKET},region=${REGION}" \
+    --metadata="${METADATA}" \
     --metadata-from-file=startup-script=vm/startup.sh
   gcloud compute ssh "$VM" --zone="$ZONE" --command="sudo google_metadata_script_runner startup" || true
 else
@@ -44,7 +48,7 @@ else
     --image-family=debian-12 --image-project=debian-cloud \
     --boot-disk-size=30GB --boot-disk-type=pd-balanced \
     --service-account="$AF_SA" --scopes=cloud-platform \
-    --metadata="project-id=${PROJECT_ID},bucket=${BUCKET},region=${REGION}" \
+    --metadata="${METADATA}" \
     --metadata-from-file=startup-script=vm/startup.sh
 fi
 

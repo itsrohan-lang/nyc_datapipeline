@@ -1,8 +1,6 @@
 """Row-count sanity checks on Bronze / Silver / Gold. Exits non-zero (job fails) on any problem."""
 from __future__ import annotations
 
-import argparse
-
 DEFAULT_LAKE_ROOT = "gs://nyc_taxi_51124112026/medallion"
 
 
@@ -20,17 +18,15 @@ def evaluate(counts: dict[str, int], min_keep: float = 0.90) -> float:
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="Validate medallion output")
-    parser.add_argument("--lake-root", default=DEFAULT_LAKE_ROOT)
+    import report
+    from common import LakePaths, base_parser, get_spark
+
+    parser = base_parser("Validate medallion output")
+    parser.set_defaults(lake_root=DEFAULT_LAKE_ROOT)
     parser.add_argument("--min-keep-ratio", type=float, default=0.90)
-    parser.add_argument("--min-pickup-date", default="2019-01-01", help="Count Bronze trips picked up on/after this date")
-    parser.add_argument(
-        "--max-pickup-date", default=None,
-        help="Count Bronze trips picked up before this date (exclusive). Default: tomorrow (UTC)",
-    )
+    parser.add_argument("--validate-job-id", default="", help="Dataproc job id for this validation job")
     args = parser.parse_args(argv)
 
-    from common import LakePaths, get_spark
 
     spark = get_spark("nyc-taxi-validate")
     try:
@@ -67,6 +63,20 @@ def main(argv=None) -> None:
         print(counts)
         keep = evaluate(counts, args.min_keep_ratio)
         print(f"OK: Silver kept {keep:.1%} of in-scope Bronze rows")
+        report.write_final_report(
+            spark,
+            lake_root=args.lake_root,
+            run_id=args.run_id,
+            counts=counts,
+            keep_ratio=keep,
+            git_sha=args.git_sha,
+            project_id=args.project_id,
+            region=args.region,
+            cluster_name=args.cluster_name,
+            medallion_job_id=args.medallion_job_id,
+            validate_job_id=args.validate_job_id,
+            gold_trips=spark.read.parquet(paths.gld_trips),
+        )
     finally:
         spark.stop()
 

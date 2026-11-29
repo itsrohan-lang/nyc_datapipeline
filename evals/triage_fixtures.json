@@ -1,0 +1,164 @@
+[
+  {
+    "id": "schema_drift_cbd_fee",
+    "expected_category": "schema_drift",
+    "evidence_terms": ["cbd_congestion_fee", "cannot resolve"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Driver exited with code 1"},
+    "driver_log": "26/11/28 14:31:02 ERROR ApplicationMaster: User class threw exception: org.apache.spark.sql.AnalysisException: cannot resolve 'cbd_congestion_fee' given input columns: [VendorID, tpep_pickup_datetime, fare_amount]\nAt silver.transform_trips(silver.py:17)",
+    "run_report": {"source_columns": {"yellow_tripdata_2025-01.parquet": ["VendorID", "tpep_pickup_datetime", "cbd_congestion_fee"]}, "silver_rejections": {"invalid_distance": 12}}
+  },
+  {
+    "id": "schema_drift_missing_expected_column",
+    "expected_category": "schema_drift",
+    "evidence_terms": ["cannot resolve", "Airport_fee"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Driver exited with code 1"},
+    "driver_log": "org.apache.spark.sql.AnalysisException: cannot resolve 'Airport_fee' given input columns: [VendorID, fare_amount]\nSpark job failed before writing Silver.",
+    "run_report": {"source_columns": {"yellow_tripdata_2024-12.parquet": ["VendorID", "fare_amount", "Airport_fee"]}, "note": "source_columns snapshot missing Airport_fee"}
+  },
+  {
+    "id": "bad_data_fare_outlier",
+    "expected_category": "bad_data",
+    "evidence_terms": ["fare_amount", "1e12", "keep ratio"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "DONE", "status_detail": "Validation task failed after medallion"},
+    "driver_log": "OK: Silver kept 41.2% of in-scope Bronze rows\nValidation failed: keep ratio 0.412 below minimum 0.90",
+    "run_report": {"counts": {"bronze_trips": 1000000, "silver_trips": 412000}, "outliers": {"fare_amount": "1e12"}}
+  },
+  {
+    "id": "bad_data_negative_distance",
+    "expected_category": "bad_data",
+    "evidence_terms": ["invalid_distance", "trip_distance_miles"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "DONE", "status_detail": "Validation task failed after medallion"},
+    "driver_log": "Silver filter invalid_distance rejected 38% of rows; trip_distance_miles is negative for a single VendorID.",
+    "run_report": {"silver_rejections": {"invalid_distance": 380000, "pickup_out_of_range": 1200}}
+  },
+  {
+    "id": "bad_data_future_pickups",
+    "expected_category": "bad_data",
+    "evidence_terms": ["pickup_out_of_range", "2099"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "DONE", "status_detail": "Validation task failed after medallion"},
+    "driver_log": "Silver filter pickup_out_of_range rejected 22% of rows; sample pickup_at=2099-01-01.",
+    "run_report": {"silver_rejections": {"pickup_out_of_range": 220000}}
+  },
+  {
+    "id": "resources_driver_oom",
+    "expected_category": "resources",
+    "evidence_terms": ["OutOfMemoryError", "Java heap space"],
+    "expected_safe_to_retry": true,
+    "job_status": {"state": "ERROR", "status_detail": "Driver exited with code 1"},
+    "driver_log": "java.lang.OutOfMemoryError: Java heap space\nAt silver.build_fact(silver.py:88)",
+    "run_report": {"dataproc": {"cluster_name": "nyc-taxi-20261115", "machine_type": "n2-highmem-8"}}
+  },
+  {
+    "id": "resources_quota",
+    "expected_category": "resources",
+    "evidence_terms": ["CPUS_ALL_REGIONS", "Insufficient"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Cluster creation failed"},
+    "driver_log": "Quota error: Insufficient 'CPUS_ALL_REGIONS' quota. Requested 16.0, available 12.0.",
+    "run_report": {"dataproc": {"region": "asia-south1", "machine_type": "n2-highmem-16"}}
+  },
+  {
+    "id": "resources_disk_full",
+    "expected_category": "resources",
+    "evidence_terms": ["No space left on device", "shuffle"],
+    "expected_safe_to_retry": true,
+    "job_status": {"state": "ERROR", "status_detail": "Executor lost"},
+    "driver_log": "Executor lost: java.io.IOException: No space left on device while writing shuffle block.",
+    "run_report": {"dataproc": {"boot_disk_gb": 100}}
+  },
+  {
+    "id": "resources_execution_timeout",
+    "expected_category": "resources",
+    "evidence_terms": ["execution timeout", "5 hours"],
+    "expected_safe_to_retry": true,
+    "job_status": {"state": "CANCELLED", "status_detail": "Job exceeded timeout"},
+    "driver_log": "Dataproc job exceeded its execution timeout of 5 hours and was cancelled.",
+    "run_report": {"dataproc": {"cluster_name": "nyc-taxi-20261115"}}
+  },
+  {
+    "id": "permissions_gcs_read",
+    "expected_category": "permissions",
+    "evidence_terms": ["storage.objects.get", "Permission"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Driver exited with code 1"},
+    "driver_log": "com.google.api.gax.rpc.PermissionDeniedException: Permission 'storage.objects.get' denied on resource nyc_taxi_51124112026/raw/nyc_tlc/yellow.",
+    "run_report": {"project_id": "project-d744f265-a9df-4eb3-b93"}
+  },
+  {
+    "id": "permissions_dataproc_submit",
+    "expected_category": "permissions",
+    "evidence_terms": ["dataproc.jobs.create", "Caller does not have permission"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Job submission rejected"},
+    "driver_log": "google.api_core.exceptions.Forbidden: Caller does not have permission dataproc.jobs.create on project project-d744f265-a9df-4eb3-b93.",
+    "run_report": {"dataproc": {"region": "asia-south1"}}
+  },
+  {
+    "id": "code_bug_syntax_error",
+    "expected_category": "code_bug",
+    "evidence_terms": ["SyntaxError", "pipeline_all.py"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Python main failed"},
+    "driver_log": "File '/tmp/pipeline_all.py', line 22\n    bronze.run(spark, args)\n    ^\nSyntaxError: invalid syntax in pipeline_all.py",
+    "run_report": {"git_sha": "58b198b"}
+  },
+  {
+    "id": "code_bug_missing_success_marker",
+    "expected_category": "code_bug",
+    "evidence_terms": ["_SUCCESS", "gld_fact_trips"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Driver exited with code 1"},
+    "driver_log": "ValueError: gs://nyc_taxi_51124112026/medallion/gold/gld_fact_trips has no _SUCCESS marker: the Spark write did not finish",
+    "run_report": {"counts": {"gold_trips": 0}}
+  },
+  {
+    "id": "code_bug_missing_module",
+    "expected_category": "code_bug",
+    "evidence_terms": ["ModuleNotFoundError", "report"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Python main failed"},
+    "driver_log": "ModuleNotFoundError: No module named 'report' while importing bronze.py on the driver.",
+    "run_report": {"git_sha": "old-sha"}
+  },
+  {
+    "id": "code_bug_name_error",
+    "expected_category": "code_bug",
+    "evidence_terms": ["NameError", "CHECKS"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Driver exited with code 1"},
+    "driver_log": "NameError: name 'CHECKS' is not defined at validate.py:42.",
+    "run_report": {"git_sha": "abc123"}
+  },
+  {
+    "id": "code_bug_serialization",
+    "expected_category": "code_bug",
+    "evidence_terms": ["PicklingError", "Could not serialize object"],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Task failed"},
+    "driver_log": "org.apache.spark.SparkException: Job aborted due to stage failure: PicklingError: Could not serialize object of type SparkContext.",
+    "run_report": {"git_sha": "abc123"}
+  },
+  {
+    "id": "unknown_truncated_log",
+    "expected_category": "unknown",
+    "evidence_terms": [],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Driver log unavailable"},
+    "driver_log": "26/11/28 14:31:02 INFO DagsScheduler: ...\n26/11/28 14:31:03 ERROR Driver: task failed (log truncated)",
+    "run_report": {}
+  },
+  {
+    "id": "unknown_conflicting_signal",
+    "expected_category": "unknown",
+    "evidence_terms": [],
+    "expected_safe_to_retry": false,
+    "job_status": {"state": "ERROR", "status_detail": "Job failed, status detail missing"},
+    "driver_log": "Worker exited with status 1. No stack trace captured.",
+    "run_report": {"counts": {}}
+  }
+]

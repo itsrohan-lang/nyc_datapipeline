@@ -9,6 +9,7 @@ from functools import reduce
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+import report
 from common import LakePaths, base_parser, get_spark
 
 # Every monthly file is cast to this schema, which absorbs historical INT32/INT64/double drift.
@@ -46,8 +47,8 @@ def standardize_trips(df: DataFrame, source_file: str) -> DataFrame:
     )
 
 
-def build_bronze_trips(spark: SparkSession, trip_path: str, out_path: str) -> None:
-    files = list_parquet_files(spark, trip_path)
+def build_bronze_trips(spark: SparkSession, trip_path: str, out_path: str, files: list[str] | None = None) -> None:
+    files = files if files is not None else list_parquet_files(spark, trip_path)
     if not files:
         raise FileNotFoundError(f"No Parquet files found under {trip_path}")
     frames = [standardize_trips(spark.read.parquet(f), f) for f in files]
@@ -66,7 +67,11 @@ def build_bronze_zones(spark: SparkSession, zone_path: str, out_path: str) -> No
 def run(spark: SparkSession, args) -> None:
     paths = LakePaths.from_root(args.lake_root)
     if args.only in ("all", "fact"):
-        build_bronze_trips(spark, args.trip_path, paths.brz_trips)
+        files = list_parquet_files(spark, args.trip_path)
+        report.write_source_columns(
+            spark, paths.root, getattr(args, "run_id", "manual"), files, root=args.trip_path.rstrip("/")
+        )
+        build_bronze_trips(spark, args.trip_path, paths.brz_trips, files)
     if args.only in ("all", "dim"):
         build_bronze_zones(spark, args.taxi_zone_path, paths.brz_zones)
 

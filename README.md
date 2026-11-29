@@ -45,29 +45,33 @@ Uploads `src/`, creates a single-node cluster, runs pipeline + validate, and **a
 ## 4. Airflow DAG
 
 ```bash
-pip install apache-airflow apache-airflow-providers-google
+pip install "apache-airflow==3.4.0" apache-airflow-providers-google apache-airflow-providers-standard \
+  "apache-airflow-providers-common-ai[google]" "pydantic-ai-slim[google]"
 export AIRFLOW__CORE__DAGS_FOLDER=$PWD/dags
 source .env && airflow standalone
 ```
 Trigger `nyc_taxi_dataproc`. Params: `month` (`YYYY-MM`) and `force_rebuild` (rebuild even if nothing new).
 Cluster per run: single node, `n2-highmem-8` by default (8 vCPU/64 GB, override `DATAPROC_MACHINE_TYPE`), deleted at the end, plus a 6 h auto-delete TTL as a safety net. Dataproc runs in `asia-south1` to match the bucket (E2 quota is zero there, so use N2). Silver writes 90 pickup days per batch by default (`SILVER_BATCH_DAYS`) to cut repeated Bronze scans.
 
+Every validated run writes `gs://BUCKET/medallion/reports/<run_id>/report.json` with row counts by month, Silver rejection counts by filter, source columns per raw file, Dataproc job ids and the deployed Git SHA. On a failed run, the `triage_failure` agent reads Dataproc job status/driver logs and that report through read-only, secret-scrubbing tools; it returns a structured, advisory `Diagnosis` and never changes data or makes pass/fail decisions. Airflow 3.4 HITL review pauses that task until a human approves or requests a change in the UI. Offline evals: `python -m evals.triage_harness`. Live Gemini evals (no cluster, saved logs only, token counts included): `GEMINI_API_KEY=... python -m evals.live_triage --output evals/last_live.json`.
+
 ## 4b. Run Airflow on Compute Engine (instead of your laptop)
 
 ```bash
-source .env && scripts/create_airflow_vm.sh     # creates SA, IAM roles and an e2-medium VM
+source .env && GEMINI_API_KEY=... scripts/create_airflow_vm.sh   # creates SA, IAM roles and an n2-standard-2 VM
 gcloud storage cp dags/*.py gs://nyc_taxi_51124112026/dags/   # first time only; afterwards CI/CD does it
+gcloud storage cp agents/*.py gs://nyc_taxi_51124112026/agents/
 ```
-The VM installs Airflow 2.10.5, runs it as a systemd service (restarts on crash/reboot) and pulls
+The VM installs Airflow 3.4.0 with the Google, Standard and Common AI providers, runs it as a systemd service (restarts on crash/reboot) and pulls
 `gs://BUCKET/dags` every minute. It authenticates with its own service account, so no keys or
-`gcloud auth` are needed on the VM. The UI is not public: open it through an SSH tunnel
+`gcloud auth` are needed on the VM. `GEMINI_API_KEY` is stored only in the VM's instance metadata and exported to Airflow as `AIRFLOW_CONN_PYDANTICAI_DEFAULT` using model `google:gemini-2.5-flash` (Gemini API, not Vertex AI); re-run the VM script with the variable to rotate it. The UI is not public: open it through an SSH tunnel
 (`gcloud compute ssh airflow-vm --zone ZONE -- -L 8080:localhost:8080`, then http://localhost:8080).
 Stop paying for it with `gcloud compute instances stop airflow-vm --zone ZONE` (the schedule won't fire while stopped).
 
 ## 5. CI/CD
 
 * Pull request / push: ruff, pytest (local Spark), DAG import + wiring test.
-* Push to `main`: copies `src/*.py` to `gs://BUCKET/code/<commit>/` and `gs://BUCKET/code/latest/` (the DAG runs `code/latest`), and `dags/*.py` to `gs://BUCKET/dags/` (the Airflow VM syncs from there).
+* Push to `main`: copies `src/*.py` to `gs://BUCKET/code/<commit>/` and `gs://BUCKET/code/latest/` (the DAG runs `code/latest`), writes `git_sha.txt` beside them, and copies `dags/*.py` and `agents/*.py` to `gs://BUCKET/dags/` and `gs://BUCKET/agents/` (the Airflow VM syncs both).
 
 ## Trial-account notes
 

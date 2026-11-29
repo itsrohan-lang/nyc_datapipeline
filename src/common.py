@@ -14,6 +14,7 @@ DEFAULT_LAKE_ROOT = f"{DEFAULT_BUCKET}/medallion"
 
 @dataclass(frozen=True)
 class LakePaths:
+    root: str
     brz_trips: str
     brz_zones: str
     slv_trips: str
@@ -25,6 +26,7 @@ class LakePaths:
     def from_root(cls, lake_root: str) -> LakePaths:
         root = lake_root.rstrip("/")
         return cls(
+            root=root,
             brz_trips=f"{root}/bronze/brz_trips",
             brz_zones=f"{root}/bronze/brz_taxi_zones",
             slv_trips=f"{root}/silver/slv_trips",
@@ -61,4 +63,10 @@ def base_parser(description: str) -> argparse.ArgumentParser:
         "--batch-days", type=int, default=30,
         help="Silver fact writes this many pickup dates per batch to reduce single-node memory pressure",
     )
+    parser.add_argument("--run-id", default="manual", help="Airflow run id used for reports/<run_id>/ artifacts")
+    parser.add_argument("--git-sha", default="unknown", help="Git commit of the deployed Spark code")
+    parser.add_argument("--project-id", default="", help="GCP project recorded in the run report")
+    parser.add_argument("--region", default="", help="Dataproc region recorded in the run report")
+    parser.add_argument("--cluster-name", default="", help="Dataproc cluster recorded in the run report")
+    parser.add_argument("--medallion-job-id", default="", help="Dataproc job id recorded in the run report")
     return parser
