@@ -11,10 +11,8 @@ ZONE="${VM_ZONE:-${REGION}-a}"
 VM="${VM_NAME:-airflow-vm}"
 MACHINE="${VM_MACHINE_TYPE:-n2-standard-2}"   # 2 vCPU / 8 GB; E2 quota is 0 in asia-south1
 SA_NAME="airflow-runner"
-METADATA="project-id=${PROJECT_ID},bucket=${BUCKET},region=${REGION}"
-if [ -n "${GEMINI_API_KEY:-}" ]; then
-  METADATA="${METADATA},gemini-api-key=${GEMINI_API_KEY}"
-fi
+SECRET_NAME="${GEMINI_SECRET_NAME:-gemini-api-key}"
+METADATA="project-id=${PROJECT_ID},bucket=${BUCKET},region=${REGION},gemini-secret=${SECRET_NAME}"
 
 gcloud config set project "$PROJECT_ID" >/dev/null
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
@@ -24,6 +22,17 @@ COMPUTE_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 echo "==> Service account for Airflow (${AF_SA})"
 gcloud iam service-accounts describe "$AF_SA" >/dev/null 2>&1 || \
   gcloud iam service-accounts create "$SA_NAME" --display-name="Airflow runner"
+
+echo "==> Secret Manager secret ${SECRET_NAME}"
+gcloud services enable secretmanager.googleapis.com >/dev/null
+gcloud secrets describe "$SECRET_NAME" >/dev/null 2>&1 || \
+  gcloud secrets create "$SECRET_NAME" --replication-policy=automatic >/dev/null
+gcloud secrets add-iam-policy-binding "$SECRET_NAME" \
+  --member="serviceAccount:${AF_SA}" --role="roles/secretmanager.secretAccessor" >/dev/null
+if [ -z "$(gcloud secrets versions list "$SECRET_NAME" --format='value(name)' 2>/dev/null)" ]; then
+  echo "    WARNING: ${SECRET_NAME} has no version yet; add the Gemini key before running the agents:"
+  echo "    printf '%s' '\${GEMINI_API_KEY}' | gcloud secrets versions add ${SECRET_NAME} --data-file=-"
+fi
 
 # Create/delete Dataproc clusters and submit jobs
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
@@ -55,6 +64,10 @@ fi
 cat <<EOF
 
 VM is booting; the Airflow install takes ~5-8 minutes.
+
+If the Gemini secret had no version, add it now and re-run the startup script to configure the LLM connection:
+  printf '%s' "$GEMINI_API_KEY" | gcloud secrets versions add ${SECRET_NAME} --data-file=-
+  gcloud compute ssh ${VM} --zone ${ZONE} --command="sudo google_metadata_script_runner startup"
 
 Watch progress:
   gcloud compute ssh ${VM} --zone ${ZONE} --command "sudo journalctl -u google-startup-scripts -f"

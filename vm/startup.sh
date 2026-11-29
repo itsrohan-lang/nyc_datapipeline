@@ -13,7 +13,7 @@ REGION="$(md region)"
 AIRFLOW_VERSION="3.4.0"
 CONSTRAINTS_PY="3.11"  # Debian 12 system Python; Airflow 3.4 constraints do not include 3.10
 PYDANTICAI_MODEL="google:gemini-2.5-flash"
-GEMINI_API_KEY="$(md gemini-api-key 2>/dev/null || true)"
+GEMINI_SECRET="$(md gemini-secret 2>/dev/null || true)"
 AF_HOME="/opt/airflow"
 
 apt-get update -y
@@ -35,8 +35,24 @@ if [ "$INSTALLED_VERSION" != "$AIRFLOW_VERSION" ]; then
   runuser -u airflow -- "$AF_HOME/venv/bin/pip" install \
     "apache-airflow==${AIRFLOW_VERSION}" \
     apache-airflow-providers-google apache-airflow-providers-standard apache-airflow-providers-openlineage \
-    "apache-airflow-providers-common-ai[google]" "pydantic-ai-slim[google]" \
+    "apache-airflow-providers-common-ai[google]" "pydantic-ai-slim[google]" google-cloud-secret-manager \
     --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${CONSTRAINTS_PY}.txt"
+fi
+
+GEMINI_API_KEY=""
+if [ -n "$GEMINI_SECRET" ]; then
+  GEMINI_API_KEY="$(runuser -u airflow -- "$AF_HOME/venv/bin/python" - "$PROJECT_ID" "$GEMINI_SECRET" <<'PY' 2>/dev/null || true
+import sys
+from google.cloud import secretmanager
+
+client = secretmanager.SecretManagerServiceClient()
+name = f"projects/{sys.argv[1]}/secrets/{sys.argv[2]}/versions/latest"
+print(client.access_secret_version(name=name).payload.data.decode("utf-8").strip())
+PY
+)"
+fi
+if [ -z "$GEMINI_API_KEY" ]; then
+  echo "WARNING: no Gemini key in Secret Manager secret '$GEMINI_SECRET'; agent tasks will not run yet"
 fi
 
 cat > /etc/airflow.env <<EOF
@@ -80,6 +96,33 @@ RestartSec=10
 WantedBy=multi-user.target
 EOF
 
+cat > "$AF_HOME/sync_gcs.py" <<'PY'
+"""Sync DAGs and agent tools from GCS using the VM service account (no gcloud CLI needed)."""
+import os
+from pathlib import Path
+
+from google.cloud import storage
+
+root = Path(os.environ["AIRFLOW_HOME"])
+bucket = storage.Client(project=os.environ["GCP_PROJECT_ID"]).bucket(os.environ["GCS_BUCKET"])
+for prefix in ("dags", "agents"):
+    dest = root / prefix
+    dest.mkdir(parents=True, exist_ok=True)
+    wanted = set()
+    for blob in bucket.list_blobs(prefix=f"{prefix}/"):
+        relative = blob.name[len(prefix) + 1:]
+        if not relative or relative.endswith("/"):
+            continue
+        target = dest / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        blob.download_to_filename(str(target))
+        wanted.add(target)
+    for stale in dest.rglob("*"):
+        if stale.is_file() and stale not in wanted:
+            stale.unlink()
+PY
+chown airflow:airflow "$AF_HOME/sync_gcs.py"
+
 cat > /etc/systemd/system/dag-sync.service <<EOF
 [Unit]
 Description=Sync DAGs from GCS
@@ -88,7 +131,7 @@ Description=Sync DAGs from GCS
 Type=oneshot
 User=airflow
 EnvironmentFile=/etc/airflow.env
-ExecStart=/bin/bash -c 'gcloud storage rsync --recursive --delete-unmatched-destination-objects gs://\${GCS_BUCKET}/dags ${AF_HOME}/dags || true; gcloud storage rsync --recursive --delete-unmatched-destination-objects gs://\${GCS_BUCKET}/agents ${AF_HOME}/agents || true'
+ExecStart=/bin/bash -c '${AF_HOME}/venv/bin/python ${AF_HOME}/sync_gcs.py || true'
 EOF
 
 cat > /etc/systemd/system/dag-sync.timer <<EOF
