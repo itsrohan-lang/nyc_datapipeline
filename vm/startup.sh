@@ -11,24 +11,34 @@ BUCKET="$(md bucket)"
 REGION="$(md region)"
 
 AIRFLOW_VERSION="3.4.0"
-CONSTRAINTS_PY="3.11"  # Debian 12 system Python; Airflow 3.4 constraints do not include 3.10
+CONSTRAINTS_PY="3.12"  # gcloud-aio-auth pin needs Python >=3.11.3; Debian 12 ships 3.11.2
 PYDANTICAI_MODEL="google:gemini-2.5-flash"
 GEMINI_SECRET="$(md gemini-secret 2>/dev/null || true)"
 AF_HOME="/opt/airflow"
 
 apt-get update -y
-apt-get install -y python3-venv python3-dev build-essential
+apt-get install -y python3-venv python3-dev build-essential curl
+if ! command -v uv >/dev/null 2>&1; then
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+fi
 
 id airflow >/dev/null 2>&1 || useradd --system --create-home --home-dir "$AF_HOME" --shell /bin/bash airflow
 mkdir -p "$AF_HOME/dags"
 chown -R airflow:airflow "$AF_HOME"
 
+NEEDS_VENV=1
+if [ -x "$AF_HOME/venv/bin/python" ]; then
+  if runuser -u airflow -- "$AF_HOME/venv/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)'; then
+    NEEDS_VENV=0
+  fi
+fi
+if [ "$NEEDS_VENV" -eq 1 ]; then
+  rm -rf "$AF_HOME/venv"
+  runuser -u airflow -- uv venv --seed --python 3.12 "$AF_HOME/venv"
+fi
 INSTALLED_VERSION=""
 if [ -x "$AF_HOME/venv/bin/python" ]; then
   INSTALLED_VERSION="$(runuser -u airflow -- "$AF_HOME/venv/bin/python" -c 'import importlib.metadata as m; print(m.version("apache-airflow"))' 2>/dev/null || true)"
-fi
-if [ ! -x "$AF_HOME/venv/bin/airflow" ]; then
-  runuser -u airflow -- python3 -m venv "$AF_HOME/venv"
 fi
 if [ "$INSTALLED_VERSION" != "$AIRFLOW_VERSION" ]; then
   runuser -u airflow -- "$AF_HOME/venv/bin/pip" install --upgrade pip
