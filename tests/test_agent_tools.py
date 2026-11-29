@@ -53,8 +53,6 @@ def test_get_run_report_summarizes_without_raw_rows(monkeypatch):
 
 
 def test_get_dataproc_job_log_reads_only_the_driver_tail(monkeypatch):
-    from google.cloud import dataproc_v1
-
     log = b"token=supersecrettokenvalue\njava.lang.OutOfMemoryError: Java heap space"
     blob = SimpleNamespace(size=len(log), download_as_bytes=lambda start, end: log[start:end + 1])
     monkeypatch.setattr(tools, "_storage_client", lambda: SimpleNamespace(
@@ -64,7 +62,7 @@ def test_get_dataproc_job_log_reads_only_the_driver_tail(monkeypatch):
     job = SimpleNamespace(
         reference=SimpleNamespace(job_id="job-1"),
         status=SimpleNamespace(
-            state=int(dataproc_v1.JobStatus.State.ERROR),
+            state=6,  # Dataproc JobStatus.State.ERROR
             details="Driver exited with code 1",
         ),
         driver_output_resource_uri="gs://logs/driveroutput.txt",
