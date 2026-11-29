@@ -229,12 +229,14 @@ def write_final_report(
     validate_job_id: str = "",
     gold_trips: DataFrame | None = None,
     gold_stage: dict | None = None,
+    counts_by_month: dict[str, int] | None = None,
 ) -> dict:
     report_path = artifact_path(lake_root, run_id, REPORT_FILE)
     root = lake_root.rstrip("/")
     rejections = _read_json(spark, artifact_path(lake_root, run_id, REJECTIONS_FILE))
     source_columns = _read_json(spark, artifact_path(lake_root, run_id, SOURCE_COLUMNS_FILE))
-    counts_by_month = monthly_counts(gold_trips or spark.read.parquet(f"{root}/gold/gld_fact_trips"))
+    if counts_by_month is None:
+        counts_by_month = monthly_counts(gold_trips or spark.read.parquet(f"{root}/gold/gld_fact_trips"))
     payload = {
         "run_id": run_id,
         "status": "validated",

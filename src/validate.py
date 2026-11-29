@@ -36,6 +36,8 @@ def main(argv=None) -> None:
 
     spark = get_spark("nyc-taxi-validate")
     try:
+        from pyspark.sql import functions as F
+
         paths = LakePaths.from_root(args.lake_root)
         gold_trips_path = paths.gld_trips_stage if args.gold_stage else paths.gld_trips
         gold_zones_path = paths.gld_zones_stage if args.gold_stage else paths.gld_zones
@@ -45,30 +47,47 @@ def main(argv=None) -> None:
         fs_path = spark._jvm.org.apache.hadoop.fs.Path
         conf = spark._jsc.hadoopConfiguration()
 
-        def count_rows(table_path: str) -> int:
+        def assert_success(table_path: str) -> None:
             marker = fs_path(f"{table_path}/_SUCCESS")
             if not marker.getFileSystem(conf).exists(marker):
                 raise ValueError(f"{table_path} has no _SUCCESS marker: the Spark write did not finish")
+
+        def count_rows(table_path: str) -> int:
+            assert_success(table_path)
             return spark.read.parquet(table_path).count()
 
-        def count_bronze_in_scope(table_path: str) -> int:
-            marker = fs_path(f"{table_path}/_SUCCESS")
-            if not marker.getFileSystem(conf).exists(marker):
-                raise ValueError(f"{table_path} has no _SUCCESS marker: the Spark write did not finish")
-            from pyspark.sql import functions as F
+        # One Bronze scan computes both totals; one Gold scan computes monthly
+        # counts and the trip total, so validation does not reread billions of rows.
+        assert_success(paths.brz_trips)
+        lower = F.lit(args.min_pickup_date).cast("timestamp")
+        upper = (
+            F.lit(args.max_pickup_date).cast("timestamp")
+            if args.max_pickup_date
+            else F.date_add(F.current_date(), 1).cast("timestamp")
+        )
+        pickup = F.to_timestamp("tpep_pickup_datetime")
+        bronze_row = (
+            spark.read.parquet(paths.brz_trips)
+            .select(F.when((pickup >= lower) & (pickup < upper), 1).otherwise(0).alias("in_scope"))
+            .agg(F.count("*").alias("total"), F.sum("in_scope").alias("in_scope"))
+            .first()
+        )
 
-            upper = F.lit(args.max_pickup_date).cast("timestamp") if args.max_pickup_date else F.date_add(F.current_date(), 1).cast("timestamp")
-            df = spark.read.parquet(table_path)
-            return df.where(
-                (F.to_timestamp("tpep_pickup_datetime") >= F.lit(args.min_pickup_date).cast("timestamp"))
-                & (F.to_timestamp("tpep_pickup_datetime") < upper)
-            ).count()
+        assert_success(gold_trips_path)
+        counts_by_month = {
+            row["month"]: int(row["n"])
+            for row in spark.read.parquet(gold_trips_path)
+            .select(F.date_format("pickup_at", "yyyy-MM").alias("month"))
+            .groupBy("month")
+            .agg(F.count("*").alias("n"))
+            .collect()
+        }
 
         counts = {
-            "bronze_trips": count_rows(paths.brz_trips),
-            "bronze_trips_in_scope": count_bronze_in_scope(paths.brz_trips),
+            "bronze_trips": int(bronze_row["total"]),
+            "bronze_trips_in_scope": int(bronze_row["in_scope"] or 0),
             "silver_trips": count_rows(paths.slv_trips),
-            "gold_trips": count_rows(gold_trips_path),
+            "gold_trips": sum(counts_by_month.values()),
             "gold_zones": count_rows(gold_zones_path),
         }
         print(counts)
@@ -86,8 +105,8 @@ def main(argv=None) -> None:
             cluster_name=args.cluster_name,
             medallion_job_id=args.medallion_job_id,
             validate_job_id=args.validate_job_id,
-            gold_trips=spark.read.parquet(gold_trips_path),
             gold_stage=gold_stage,
+            counts_by_month=counts_by_month,
         )
     finally:
         spark.stop()

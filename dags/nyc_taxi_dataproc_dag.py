@@ -370,7 +370,7 @@ with DAG(
             extra_modules=True,
             job_id=VALIDATE_JOB_ID,
         ),
-        execution_timeout=timedelta(minutes=30),
+        execution_timeout=timedelta(hours=2),
     )
 
     @task(

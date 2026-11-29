@@ -63,6 +63,12 @@ def test_medallion_job_caps_spark_memory_on_single_node():
     assert props["spark.dynamicAllocation.enabled"] == "false"
 
 
+def test_validate_job_allows_for_full_dataset_counts():
+    dag = _dag(_load_bag())
+    timeout = dag.get_task("validate_output").execution_timeout
+    assert timeout is not None and timeout.total_seconds() >= 2 * 60 * 60
+
+
 def test_dataproc_job_ids_are_retry_safe():
     dag = _dag(_load_bag())
     medallion = dag.get_task("run_medallion").job

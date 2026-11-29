@@ -89,6 +89,24 @@ def test_final_report_contains_counts_columns_jobs_and_git_sha(spark, tmp_path):
     assert saved["gold_stage"] == {}
 
 
+def test_final_report_accepts_precomputed_month_counts(spark, tmp_path):
+    lake_root = str(tmp_path / "lake")
+    payload = report.write_final_report(
+        spark,
+        lake_root=lake_root,
+        run_id="test",
+        counts={"bronze_trips": 5, "silver_trips": 4, "gold_trips": 4, "gold_zones": 2},
+        keep_ratio=0.8,
+        git_sha="abc123",
+        project_id="project",
+        region="asia-south1",
+        cluster_name="cluster",
+        medallion_job_id="medallion",
+        counts_by_month={"2024-01": 4},
+    )
+    assert payload["counts_by_month"] == {"2024-01": 4}
+
+
 def test_quality_metrics_gate_uses_only_counts():
     metrics = report.quality_metrics(
         counts={"bronze_trips": 100, "silver_trips": 95, "gold_trips": 95, "gold_zones": 3},
