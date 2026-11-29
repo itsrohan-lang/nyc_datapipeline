@@ -87,6 +87,7 @@ set -a
 set +a
 runuser -u airflow -- env AIRFLOW_HOME="$AF_HOME" AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///${AF_HOME}/airflow.db" "$AF_HOME/venv/bin/airflow" config update --fix || true
 runuser -u airflow -- env AIRFLOW_HOME="$AF_HOME" AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///${AF_HOME}/airflow.db" "$AF_HOME/venv/bin/airflow" db migrate
+chown airflow:airflow "$AF_HOME/airflow.db"*
 
 cat > /etc/systemd/system/airflow.service <<EOF
 [Unit]
