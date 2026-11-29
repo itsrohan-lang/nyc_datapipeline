@@ -17,17 +17,22 @@ def evaluate(counts: dict[str, int], min_keep: float = 0.90) -> float:
     return keep
 
 
-def main(argv=None) -> None:
-    import report
-    from common import LakePaths, base_parser, get_spark
+def build_parser():
+    """Validate-only CLI. base_parser already defines --gold-stage; do not add it twice."""
+    from common import base_parser
 
     parser = base_parser("Validate medallion output")
     parser.set_defaults(lake_root=DEFAULT_LAKE_ROOT)
     parser.add_argument("--min-keep-ratio", type=float, default=0.90)
     parser.add_argument("--validate-job-id", default="", help="Dataproc job id for this validation job")
-    parser.add_argument("--gold-stage", action="store_true", help="Validate the staged Gold tables instead of live tables")
-    args = parser.parse_args(argv)
+    return parser
 
+
+def main(argv=None) -> None:
+    import report
+    from common import LakePaths, get_spark
+
+    args = build_parser().parse_args(argv)
 
     spark = get_spark("nyc-taxi-validate")
     try:

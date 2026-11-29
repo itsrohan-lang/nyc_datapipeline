@@ -71,6 +71,7 @@ def test_dataproc_job_ids_are_retry_safe():
     assert medallion["reference"]["job_id"].endswith("-medallion-{{ task_instance.try_number }}")
     assert validate["reference"]["job_id"].endswith("-validate-{{ task_instance.try_number }}")
     assert any("xcom_pull(task_ids='run_medallion')" in arg for arg in validate["pyspark_job"]["args"])
+    assert validate["pyspark_job"]["args"].count("--gold-stage") == 1
 
 
 def test_delete_cluster_arg_is_templated():

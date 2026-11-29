@@ -78,6 +78,17 @@ def test_gold_zones_fill_unknown(spark):
     assert gold.transform_zones(df).first()["borough"] == "Unknown"
 
 
+def test_validate_parser_accepts_staged_gold_flag_once():
+    args = validate.build_parser().parse_args([
+        "--lake-root", "gs://bucket/medallion",
+        "--min-keep-ratio", "0.9",
+        "--validate-job-id", "validate-1",
+        "--gold-stage",
+    ])
+    assert args.gold_stage is True
+    assert args.validate_job_id == "validate-1"
+
+
 def test_validate_evaluate():
     ok = {"bronze_trips": 100, "silver_trips": 95, "gold_trips": 95, "gold_zones": 265}
     assert validate.evaluate(ok) == pytest.approx(0.95)
