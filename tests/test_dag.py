@@ -19,10 +19,17 @@ def _load_bag():
         return DagBag(dag_folder=folder)
 
 
+def _dag(bag):
+    # bag.get_dag() touches the metadata DB; tests only need the parsed DAG.
+    dag = bag.dags.get("nyc_taxi_dataproc")
+    assert dag is not None
+    return dag
+
+
 def test_dag_loads_and_wiring():
     bag = _load_bag()
     assert not bag.import_errors, bag.import_errors
-    dag = bag.get_dag("nyc_taxi_dataproc")
+    dag = _dag(bag)
     assert dag is not None
     assert set(dag.task_ids) == {
         "download_new_months", "create_cluster", "run_medallion", "validate_output", "delete_cluster",
@@ -45,9 +52,30 @@ def test_dag_loads_and_wiring():
     assert {"validate_output", "delete_cluster", "promote_gold"} == dag.get_task("done").upstream_task_ids
 
 
+def test_medallion_job_caps_spark_memory_on_single_node():
+    bag = _load_bag()
+    dag = _dag(bag)
+    props = dag.get_task("run_medallion").job["pyspark_job"]["properties"]
+
+    assert props["spark.driver.memory"] == "8g"
+    assert props["spark.executor.memory"] == "18g"
+    assert props["spark.executor.instances"] == "2"
+    assert props["spark.dynamicAllocation.enabled"] == "false"
+
+
+def test_dataproc_job_ids_are_retry_safe():
+    dag = _dag(_load_bag())
+    medallion = dag.get_task("run_medallion").job
+    validate = dag.get_task("validate_output").job
+
+    assert medallion["reference"]["job_id"].endswith("-medallion-{{ task_instance.try_number }}")
+    assert validate["reference"]["job_id"].endswith("-validate-{{ task_instance.try_number }}")
+    assert any("xcom_pull(task_ids='run_medallion')" in arg for arg in validate["pyspark_job"]["args"])
+
+
 def test_delete_cluster_arg_is_templated():
     bag = _load_bag()
-    dag = bag.get_dag("nyc_taxi_dataproc")
+    dag = _dag(bag)
     cleanup = dag.get_task("delete_cluster")
 
     assert cleanup.op_args == (dag.get_task("create_cluster").cluster_name,)

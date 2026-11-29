@@ -137,6 +137,11 @@ _RUN_ID_TAG = "{{ (run_id | lower | replace(':', '-') | replace('_', '-') | repl
 JOB_TAG = "{{ (run_id | lower | replace(':', '-') | replace('_', '-') | replace('+', '-') | replace('.', '-'))[:32] }}"
 CLUSTER_NAME = "nyc-taxi-" + _RUN_ID_TAG  # unique per run, <= 49 chars
 RUN_ID = "{{ run_id | replace(':', '_') }}"
+# Dataproc job IDs must change on task retries. Validation reports the actual
+# medallion job ID via XCom so the run report and log links stay accurate.
+MEDALLION_JOB_ID = JOB_TAG + "-medallion-{{ task_instance.try_number }}"
+VALIDATE_JOB_ID = JOB_TAG + "-validate-{{ task_instance.try_number }}"
+MEDALLION_JOB_ID_REF = "{{ task_instance.xcom_pull(task_ids='run_medallion') }}"
 GIT_SHA = os.environ.get("GIT_SHA", "unknown")
 
 
@@ -237,6 +242,13 @@ def _job(main_file: str, args: list[str], extra_modules: bool, job_id: str) -> d
             "spark.sql.sources.partitionOverwriteMode": "dynamic",
             "spark.sql.adaptive.enabled": "true",
             "spark.sql.adaptive.coalescePartitions.enabled": "true",
+            # Single-node Dataproc: two 27 GB executors plus a 16 GB driver heap
+            # overcommit the 64 GB VM and earlyoom kills the driver. Cap the heap
+            # and pin the executor count so the on-host budget stays ~48 GB.
+            "spark.driver.memory": "8g",
+            "spark.executor.memory": "18g",
+            "spark.executor.instances": "2",
+            "spark.dynamicAllocation.enabled": "false",
         },
     }
     if extra_modules:
@@ -332,11 +344,11 @@ with DAG(
         job=_job(
             "pipeline_all.py",
             ["--trip-path", TRIP_URI, "--taxi-zone-path", ZONE_URI, "--lake-root", LAKE_URI,
-             "--batch-days", SILVER_BATCH_DAYS, "--medallion-job-id", JOB_TAG + "-medallion",
+             "--batch-days", SILVER_BATCH_DAYS, "--medallion-job-id", MEDALLION_JOB_ID,
              "--gold-stage"]
             + _report_args(),
             extra_modules=True,
-            job_id=JOB_TAG + "-medallion",
+            job_id=MEDALLION_JOB_ID,
         ),
         execution_timeout=timedelta(hours=5),
     )
@@ -351,12 +363,12 @@ with DAG(
                 "--lake-root", LAKE_URI,
                 "--min-keep-ratio", str(MIN_KEEP_RATIO),
                 "--min-pickup-date", "2019-01-01",
-                "--medallion-job-id", JOB_TAG + "-medallion",
-                "--validate-job-id", JOB_TAG + "-validate",
+                "--medallion-job-id", MEDALLION_JOB_ID_REF,
+                "--validate-job-id", VALIDATE_JOB_ID,
                 "--gold-stage",
             ] + _report_args(),
             extra_modules=True,
-            job_id=JOB_TAG + "-validate",
+            job_id=VALIDATE_JOB_ID,
         ),
         execution_timeout=timedelta(minutes=30),
     )
