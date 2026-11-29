@@ -12,8 +12,8 @@ REGION="$(md region)"
 
 AIRFLOW_VERSION="3.4.0"
 CONSTRAINTS_PY="3.12"  # gcloud-aio-auth pin needs Python >=3.11.3; Debian 12 ships 3.11.2
-PYDANTICAI_MODEL="google:gemini-2.5-flash"
-GEMINI_SECRET="$(md gemini-secret 2>/dev/null || true)"
+PYDANTICAI_MODEL="google-cloud:gemini-3.8-flash"  # Vertex/Model API via the VM service account
+VERTEX_LOCATION="$(md vertex-location 2>/dev/null || echo global)"
 AF_HOME="/opt/airflow"
 
 apt-get update -y
@@ -45,24 +45,8 @@ if [ "$INSTALLED_VERSION" != "$AIRFLOW_VERSION" ]; then
   runuser -u airflow -- "$AF_HOME/venv/bin/pip" install \
     "apache-airflow==${AIRFLOW_VERSION}" \
     apache-airflow-providers-google apache-airflow-providers-standard apache-airflow-providers-openlineage \
-    "apache-airflow-providers-common-ai[google]" "pydantic-ai-slim[google]" google-cloud-secret-manager \
+    "apache-airflow-providers-common-ai[google]" "pydantic-ai-slim[google]" \
     --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${CONSTRAINTS_PY}.txt"
-fi
-
-GEMINI_API_KEY=""
-if [ -n "$GEMINI_SECRET" ]; then
-  GEMINI_API_KEY="$(runuser -u airflow -- "$AF_HOME/venv/bin/python" - "$PROJECT_ID" "$GEMINI_SECRET" <<'PY' 2>/dev/null || true
-import sys
-from google.cloud import secretmanager
-
-client = secretmanager.SecretManagerServiceClient()
-name = f"projects/{sys.argv[1]}/secrets/{sys.argv[2]}/versions/latest"
-print(client.access_secret_version(name=name).payload.data.decode("utf-8").strip())
-PY
-)"
-fi
-if [ -z "$GEMINI_API_KEY" ]; then
-  echo "WARNING: no Gemini key in Secret Manager secret '$GEMINI_SECRET'; agent tasks will not run yet"
 fi
 
 cat > /etc/airflow.env <<EOF
@@ -74,13 +58,10 @@ AIRFLOW__CORE__LOAD_EXAMPLES=False
 GCP_PROJECT_ID=${PROJECT_ID}
 GCS_BUCKET=${BUCKET}
 DATAPROC_REGION=${REGION}
+GOOGLE_CLOUD_PROJECT=${PROJECT_ID}
+GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION}
+AIRFLOW_CONN_PYDANTICAI_VERTEX_DEFAULT='{"conn_type":"pydanticai_vertex","extra":{"model":"${PYDANTICAI_MODEL}","project":"${PROJECT_ID}","location":"${VERTEX_LOCATION}"}}'
 EOF
-
-if [ -n "${GEMINI_API_KEY}" ]; then
-  cat >> /etc/airflow.env <<EOF
-AIRFLOW_CONN_PYDANTICAI_DEFAULT='{"conn_type":"pydanticai","password":"${GEMINI_API_KEY}","extra":{"model":"${PYDANTICAI_MODEL}"}}'
-EOF
-fi
 
 set -a
 . /etc/airflow.env

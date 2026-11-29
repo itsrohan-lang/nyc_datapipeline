@@ -63,12 +63,10 @@ On a successful run, Gold is first written to `gld_dim_taxi_zones_stage` / `gld_
 ## 4b. Run Airflow on Compute Engine (instead of your laptop)
 
 ```bash
-source .env && scripts/create_airflow_vm.sh   # creates SA, IAM roles, Secret Manager secret and an n2-standard-2 VM
-printf '%s' "$GEMINI_API_KEY" | gcloud secrets versions add gemini-api-key --data-file=-
-gcloud compute ssh airflow-vm --zone ZONE --command="sudo google_metadata_script_runner startup"
+source .env && scripts/create_airflow_vm.sh   # creates SA, IAM roles and an n2-standard-2 VM
 ```
 The VM installs Airflow 3.4.0 with the Google, Standard and Common AI providers, runs it as a systemd service (restarts on crash/reboot) and pulls
-`gs://BUCKET/dags` and `gs://BUCKET/agents` every minute using its service account. The Gemini key is read from Secret Manager at startup and exported to Airflow as `AIRFLOW_CONN_PYDANTICAI_DEFAULT` using model `google:gemini-2.5-flash` (Gemini API, not Vertex AI). Rotate it by adding a new secret version and re-running the startup script. The UI is not public: open it through an SSH tunnel
+`gs://BUCKET/dags` and `gs://BUCKET/agents` every minute using its service account. The agents authenticate to the Gemini Model API through Vertex/ADC with the VM service account (`roles/aiplatform.user`); no Gemini API key is stored. Startup exports `AIRFLOW_CONN_PYDANTICAI_VERTEX_DEFAULT` using `google-cloud:gemini-3.8-flash` and `GOOGLE_CLOUD_PROJECT`/`GOOGLE_CLOUD_LOCATION`. The UI is not public: open it through an SSH tunnel
 (`gcloud compute ssh airflow-vm --zone ZONE -- -L 8080:localhost:8080`, then http://localhost:8080).
 Stop paying for it with `gcloud compute instances stop airflow-vm --zone ZONE` (the schedule won't fire while stopped).
 

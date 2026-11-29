@@ -88,7 +88,7 @@ BASE_URL = os.environ.get("TLC_BASE_URL", "https://d37ci6vzurychx.cloudfront.net
 PUBLISH_LAG_MONTHS = 2
 LOOKBACK_MONTHS = 3
 MIN_KEEP_RATIO = 0.90
-LLM_CONN_ID = os.environ.get("TRIAGE_LLM_CONN_ID", "pydanticai_default")
+LLM_CONN_ID = os.environ.get("TRIAGE_LLM_CONN_ID", "pydanticai_vertex_default")  # Vertex/ADC, no API key
 
 
 class Diagnosis(BaseModel):
