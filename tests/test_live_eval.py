@@ -57,6 +57,25 @@ def test_default_model_uses_vertex_gemini():
     assert DEFAULT_MODEL == "gemini-3.8-flash"
 
 
+def test_live_agent_fn_retries_vertex_capacity_errors(monkeypatch):
+    monkeypatch.setattr("evals.live_triage.time.sleep", lambda _delay: None)
+    calls = []
+
+    class FlakyAgent:
+        def run_sync(self, prompt, output_type):
+            calls.append(prompt)
+            if len(calls) < 3:
+                raise RuntimeError("403 PERMISSION_DENIED: eligible paid billing account")
+            return SimpleNamespace(
+                output={"category": "unknown", "evidence": [], "safe_to_retry": False},
+                usage=SimpleNamespace(input_tokens=5, output_tokens=7),
+            )
+
+    finding = live_agent_fn(FlakyAgent())(_fixture())
+    assert finding.category == "unknown"
+    assert len(calls) == 3
+
+
 def test_live_agent_fn_accepts_dict_output():
     class DictAgent:
         def run_sync(self, prompt, output_type):
