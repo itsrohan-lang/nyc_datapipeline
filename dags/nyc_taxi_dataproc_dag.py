@@ -394,9 +394,9 @@ with DAG(
             max_hitl_iterations=2,
             hitl_timeout=timedelta(hours=4),
         )
-        def triage_failure(cluster_name: str, run_id: str) -> str:
+        def triage_failure(cluster_name: str, report_run_id: str) -> str:
             return (
-                f"Diagnose why pipeline run {run_id} failed on Dataproc cluster {cluster_name}. "
+                f"Diagnose why pipeline run {report_run_id} failed on Dataproc cluster {cluster_name}. "
                 "Call get_dataproc_job_log for job status/driver logs and get_run_report for row counts, "
                 "Silver rejection counts, source columns, job ids and git SHA. Return a Diagnosis."
             )
@@ -417,9 +417,9 @@ with DAG(
             max_hitl_iterations=2,
             hitl_timeout=timedelta(hours=4),
         )
-        def check_schema_drift(run_id: str) -> str:
+        def check_schema_drift(report_run_id: str) -> str:
             return (
-                f"Review source-file columns for run {run_id}. Call get_schema_drift once and return a "
+                f"Review source-file columns for run {report_run_id}. Call get_schema_drift once and return a "
                 "SchemaFinding with the exact new/missing column names and a short recommendation."
             )
 
@@ -440,53 +440,53 @@ with DAG(
             max_hitl_iterations=2,
             hitl_timeout=timedelta(hours=4),
         )
-        def review_data_quality(run_id: str) -> str:
+        def review_data_quality(report_run_id: str) -> str:
             return (
-                f"Review quality for run {run_id}. Call get_quality_metrics once and return a QualityFinding. "
+                f"Review quality for run {report_run_id}. Call get_quality_metrics once and return a QualityFinding. "
                 "Mention keep ratio, rejection counts by filter, row counts by month and the deterministic gate."
             )
     else:
         @task(task_id="triage_failure", trigger_rule=TriggerRule.ONE_FAILED)
-        def triage_failure(cluster_name: str, run_id: str) -> dict:  # pragma: no cover - dev fallback
+        def triage_failure(cluster_name: str, report_run_id: str) -> dict:  # pragma: no cover - dev fallback
             return {
                 "category": "unknown",
                 "root_cause": "AI dependencies are not installed on this Airflow instance.",
-                "evidence": [f"cluster={cluster_name}", f"run_id={run_id}"],
+                "evidence": [f"cluster={cluster_name}", f"run_id={report_run_id}"],
                 "proposed_fix": "Install apache-airflow-providers-common-ai[google] and pydantic-ai-slim[google].",
                 "safe_to_retry": False,
             }
 
         @task(task_id="check_schema_drift")  # pragma: no cover - dev fallback
-        def check_schema_drift(run_id: str) -> dict:
+        def check_schema_drift(report_run_id: str) -> dict:
             return {
                 "status": "unknown", "new_columns": [], "missing_columns": [],
-                "evidence": [f"run_id={run_id}"], "recommendation": "Agent tools are not installed.",
+                "evidence": [f"run_id={report_run_id}"], "recommendation": "Agent tools are not installed.",
             }
 
         @task(task_id="review_data_quality")  # pragma: no cover - dev fallback
-        def review_data_quality(run_id: str) -> dict:
+        def review_data_quality(report_run_id: str) -> dict:
             return {
                 "recommendation": "unknown", "summary": "Agent tools are not installed.",
-                "evidence": [f"run_id={run_id}"], "gate_passed": False,
+                "evidence": [f"run_id={report_run_id}"], "gate_passed": False,
             }
 
     @task(task_id="promote_gold")
-    def promote_gold(quality: dict, schema: dict, run_id: str) -> None:  # run_id last for Airflow 2 context defaults
+    def promote_gold(quality: dict, schema: dict, report_run_id: str) -> None:  # report_run_id last for Airflow 2 context defaults
         """Copy reviewed staged Gold tables to live paths. Only code checks the deterministic gate."""
         from google.cloud import storage
 
         from agents.tools import quality_gate_ok, quality_summary
 
-        summary = quality_summary(run_id)
+        summary = quality_summary(report_run_id)
         if not quality_gate_ok(summary):
-            raise ValueError(f"Deterministic quality gate failed for {run_id}: {summary.get('gate')}")
+            raise ValueError(f"Deterministic quality gate failed for {report_run_id}: {summary.get('gate')}")
         print(f"Human-reviewed quality advice: {_finding_dict(quality)}")
         print(f"Human-reviewed schema advice: {_finding_dict(schema)}")
 
         client = storage.Client(project=PROJECT_ID)
         bucket = client.bucket(BUCKET)
         copy_staged_gold(client, bucket, LAKE_PREFIX)
-        print(f"Promoted staged Gold tables to gs://{BUCKET}/{LAKE_PREFIX}/gold/ for {run_id}")
+        print(f"Promoted staged Gold tables to gs://{BUCKET}/{LAKE_PREFIX}/gold/ for {report_run_id}")
 
     done = EmptyOperator(task_id="done")  # all_success: fails the run if any upstream failed
 
