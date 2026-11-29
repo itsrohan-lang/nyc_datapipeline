@@ -131,7 +131,11 @@ LAKE_URI = f"gs://{BUCKET}/{LAKE_PREFIX}"
 CODE_URI = f"gs://{BUCKET}/{CODE_PREFIX}"
 MODULES = ["common.py", "bronze.py", "silver.py", "gold.py", "report.py"]
 
-CLUSTER_NAME = "nyc-taxi-{{ ts_nodash | lower }}"  # unique per run, <= 51 chars
+# Airflow 3 does not define ts_nodash for runs without a logical date, so derive
+# all unique names from run_id (which is always present).
+_RUN_ID_TAG = "{{ (run_id | lower | replace(':', '-') | replace('_', '-') | replace('+', '-') | replace('.', '-'))[:40] }}"
+JOB_TAG = "{{ (run_id | lower | replace(':', '-') | replace('_', '-') | replace('+', '-') | replace('.', '-'))[:32] }}"
+CLUSTER_NAME = "nyc-taxi-" + _RUN_ID_TAG  # unique per run, <= 49 chars
 RUN_ID = "{{ run_id | replace(':', '_') }}"
 GIT_SHA = os.environ.get("GIT_SHA", "unknown")
 
@@ -328,11 +332,11 @@ with DAG(
         job=_job(
             "pipeline_all.py",
             ["--trip-path", TRIP_URI, "--taxi-zone-path", ZONE_URI, "--lake-root", LAKE_URI,
-             "--batch-days", SILVER_BATCH_DAYS, "--medallion-job-id", "{{ ts_nodash | lower }}-medallion",
+             "--batch-days", SILVER_BATCH_DAYS, "--medallion-job-id", JOB_TAG + "-medallion",
              "--gold-stage"]
             + _report_args(),
             extra_modules=True,
-            job_id="{{ ts_nodash | lower }}-medallion",
+            job_id=JOB_TAG + "-medallion",
         ),
         execution_timeout=timedelta(hours=5),
     )
@@ -347,12 +351,12 @@ with DAG(
                 "--lake-root", LAKE_URI,
                 "--min-keep-ratio", str(MIN_KEEP_RATIO),
                 "--min-pickup-date", "2019-01-01",
-                "--medallion-job-id", "{{ ts_nodash | lower }}-medallion",
-                "--validate-job-id", "{{ ts_nodash | lower }}-validate",
+                "--medallion-job-id", JOB_TAG + "-medallion",
+                "--validate-job-id", JOB_TAG + "-validate",
                 "--gold-stage",
             ] + _report_args(),
             extra_modules=True,
-            job_id="{{ ts_nodash | lower }}-validate",
+            job_id=JOB_TAG + "-validate",
         ),
         execution_timeout=timedelta(minutes=30),
     )

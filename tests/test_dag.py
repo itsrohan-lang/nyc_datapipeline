@@ -52,8 +52,8 @@ def test_delete_cluster_arg_is_templated():
 
     assert cleanup.op_args == (dag.get_task("create_cluster").cluster_name,)
     assert "op_args" in cleanup.template_fields  # Airflow renders this at runtime
-    cleanup.render_template_fields({"ts_nodash": "20260115T060000"})
-    assert cleanup.op_args == ("nyc-taxi-20260115t060000",)
+    cleanup.render_template_fields({"run_id": "hitl_full_20261129c"})
+    assert cleanup.op_args == ("nyc-taxi-hitl-full-20261129c",)
 
 
 def test_copy_staged_gold_replaces_live_tables_and_marks_complete():
