@@ -45,6 +45,8 @@ def test_dag_loads_and_wiring():
         agent = dag.get_task(task_id)
         if getattr(agent, "custom_operator_name", None) == "@task.agent":  # Airflow 3 + Common AI
             assert agent.enable_hitl_review is True
+            assert agent.retries >= 5  # Vertex global capacity returns intermittent 403/429
+            assert agent.retry_delay.total_seconds() == 30
     assert {"validate_output"} == dag.get_task("check_schema_drift").upstream_task_ids
     assert {"validate_output"} == dag.get_task("review_data_quality").upstream_task_ids
     promote = dag.get_task("promote_gold")

@@ -405,7 +405,8 @@ with DAG(
                 "the artifacts do not support a confident diagnosis."
             ),
             trigger_rule=TriggerRule.ONE_FAILED,
-            retries=1,
+            retries=5,  # Vertex global capacity returns intermittent 403/429
+            retry_delay=timedelta(seconds=30),
             enable_hitl_review=True,  # human approves the Diagnosis before it is used
             max_hitl_iterations=2,
             hitl_timeout=timedelta(hours=4),
@@ -428,7 +429,8 @@ with DAG(
                 "Do not change the canonical schema, data or tables; a human reviews your advice. Choose "
                 "'unknown' when no source-column artifact is available."
             ),
-            retries=1,
+            retries=5,
+            retry_delay=timedelta(seconds=30),
             enable_hitl_review=True,
             max_hitl_iterations=2,
             hitl_timeout=timedelta(hours=4),
@@ -451,7 +453,8 @@ with DAG(
                 "the final decision; a human reviews your advice. Mirror the tool's deterministic gate in "
                 "gate_passed and choose 'unknown' when no report is available."
             ),
-            retries=1,
+            retries=5,
+            retry_delay=timedelta(seconds=30),
             enable_hitl_review=True,
             max_hitl_iterations=2,
             hitl_timeout=timedelta(hours=4),
