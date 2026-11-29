@@ -73,7 +73,7 @@ from airflow.providers.google.cloud.operators.dataproc import (
 # ---------------------------------------------------------------- configuration
 PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "project-d744f265-a9df-4eb3-b93")
 REGION = os.environ.get("DATAPROC_REGION", "asia-south1")  # bucket is ASIA-SOUTH1; keep Dataproc co-located
-BUCKET = os.environ.get("GCS_BUCKET", "nyc_taxi_51124112026")
+BUCKET = os.environ.get("NYC_TAXI_BUCKET") or os.environ.get("GCS_BUCKET", "nyc_taxi_51124112026")
 RAW_PREFIX = os.environ.get("GCS_RAW_PREFIX", "raw/nyc_tlc")
 LAKE_PREFIX = os.environ.get("GCS_LAKE_PREFIX", "medallion")
 CODE_PREFIX = os.environ.get("GCS_CODE_PREFIX", "code/latest")  # CI/CD uploads src/*.py here

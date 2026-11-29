@@ -1,8 +1,6 @@
 from types import SimpleNamespace
 
-import pytest
-
-from evals.live_triage import LiveDiagnosis, build_agent, build_prompt, live_agent_fn, run_live_eval
+from evals.live_triage import DEFAULT_MODEL, LiveDiagnosis, build_prompt, live_agent_fn, run_live_eval
 
 
 class _FakeAgent:
@@ -55,11 +53,8 @@ def test_build_prompt_marks_artifacts_as_untrusted():
     assert "OutOfMemoryError" in prompt
 
 
-def test_build_agent_requires_an_api_key(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
-        build_agent()
+def test_default_model_uses_vertex_gemini():
+    assert DEFAULT_MODEL == "gemini-3.8-flash"
 
 
 def test_live_agent_fn_accepts_dict_output():

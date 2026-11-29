@@ -58,25 +58,29 @@ Cluster per run: single node, `n2-highmem-8` by default (8 vCPU/64 GB, override 
 
 Every validated run writes `gs://BUCKET/medallion/reports/<run_id>/report.json` with row counts by month, Silver rejection counts by filter, source columns per raw file, Dataproc job ids, the deployed Git SHA and a deterministic `quality_metrics.gate`. On a failed run, the `triage_failure` agent reads Dataproc job status/driver logs and that report through read-only, secret-scrubbing tools; it returns a structured, advisory `Diagnosis` and never changes data or makes pass/fail decisions.
 
-On a successful run, Gold is first written to `gld_dim_taxi_zones_stage` / `gld_fact_trips_stage`. Two more read-only agents advise in parallel: `check_schema_drift` compares source columns with the canonical trip schema, and `review_data_quality` summarizes the report metrics. Both use Airflow 3.4 HITL review, so a human approves or rejects the advice in the UI. Only after both reviews are approved does `promote_gold` copy staged tables to the live Gold paths — and only if `quality_metrics.gate.passed` is true in the report. The agents never write data and their recommendation is never used as the gate. Offline evals: `python -m evals.triage_harness`. Live Gemini evals (no cluster, saved logs only, token counts included): `GEMINI_API_KEY=... python -m evals.live_triage --output evals/last_live.json`.
+On a successful run, Gold is first written to `gld_dim_taxi_zones_stage` / `gld_fact_trips_stage`. Two more read-only agents advise in parallel: `check_schema_drift` compares source columns with the canonical trip schema, and `review_data_quality` summarizes the report metrics. Both use Airflow 3 HITL review, so a human approves or rejects the advice in the UI. Only after both reviews are approved does `promote_gold` copy staged tables to the live Gold paths — and only if `quality_metrics.gate.passed` is true in the report. The agents never write data and their recommendation is never used as the gate. Offline evals: `python -m evals.triage_harness`. Live Gemini evals through Vertex/ADC (no cluster, saved logs only, token counts included): `python -m evals.live_triage --output evals/last_live.json`.
 
-## 4b. Run Airflow on Compute Engine (instead of your laptop)
+## 4b. Run Airflow on managed Cloud Composer
 
 ```bash
-source .env && scripts/create_airflow_vm.sh   # creates SA, IAM roles and an n2-standard-2 VM
+source .env && scripts/create_composer_env.sh
 ```
-The VM installs Airflow 3.4.0 with the Google, Standard and Common AI providers, runs it as a systemd service (restarts on crash/reboot) and pulls
-`gs://BUCKET/dags` and `gs://BUCKET/agents` every minute using its service account. The agents authenticate to the Gemini Model API through Vertex/ADC with the VM service account (`roles/aiplatform.user`); no Gemini API key is stored. Startup exports `AIRFLOW_CONN_PYDANTICAI_VERTEX_DEFAULT` using `google-cloud:gemini-3.8-flash` and `GOOGLE_CLOUD_PROJECT`/`GOOGLE_CLOUD_LOCATION`. The UI is not public: open it through an SSH tunnel
-(`gcloud compute ssh airflow-vm --zone ZONE -- -L 8080:localhost:8080`, then http://localhost:8080).
-Stop paying for it with `gcloud compute instances stop airflow-vm --zone ZONE` (the schedule won't fire while stopped).
+This creates/updates the Cloud Composer 3 environment `nyc-taxi-airflow` in `asia-south1` (small size, Airflow 3.3.1) using the `airflow-runner` service account. Composer supplies `google_cloud_default` through ADC, so no Airflow connection setup or VM is needed. The account already has Dataproc and bucket access; the script also grants `roles/composer.worker` for Composer and CI.
+
+The script installs `apache-airflow-providers-common-ai[google]` and `pydantic-ai-slim[google]` from `composer-requirements.txt`, exports `AIRFLOW_CONN_PYDANTICAI_VERTEX_DEFAULT` with `google-cloud:gemini-3.8-flash`, and copies both `dags/*.py` and the `agents/` package into Composer's DAG bucket. HITL reviews appear in the Composer UI under **Required Actions**. Open the UI with:
+
+```bash
+gcloud composer environments describe nyc-taxi-airflow --location asia-south1 --format='value(config.airflowUri)'
+```
+`scripts/create_airflow_vm.sh` and `vm/startup.sh` are kept only as a self-managed fallback; the old `airflow-vm` is not required once Composer is validated.
 
 ## 5. CI/CD
 
 * Pull request / push: ruff, pytest (local Spark), DAG import + wiring test.
-* Push to `main`: copies `src/*.py` to `gs://BUCKET/code/<commit>/` and `gs://BUCKET/code/latest/` (the DAG runs `code/latest`), writes `git_sha.txt` beside them, and copies `dags/*.py` and `agents/*.py` to `gs://BUCKET/dags/` and `gs://BUCKET/agents/` (the Airflow VM syncs both).
+* Push to `main`: copies `src/*.py` to `gs://BUCKET/code/<commit>/` and `gs://BUCKET/code/latest/` (the DAG runs `code/latest`), writes `git_sha.txt` beside them, copies `dags/*.py` and `agents/*.py` to the shared `gs://BUCKET/dags/` and `gs://BUCKET/agents/`, then copies both into the managed Composer DAG bucket.
 
 ## Trial-account notes
 
-* Global `CPUS_ALL_REGIONS` quota is 12 (regional quota alone is misleading). The defaults — `n2-highmem-8` for Dataproc plus `n2-standard-2` for the Airflow VM — use 10 of the 12. E2 quota is 0 in `asia-south1`.
+* Global `CPUS_ALL_REGIONS` quota is 12 (regional quota alone is misleading). The Dataproc default `n2-highmem-8` uses 8 of the 12; E2 quota is 0 in `asia-south1`.
 * Keep the Dataproc region equal to the bucket region (`asia-south1`) to avoid cross-region transfer charges and slowness.
 * Check **Console -> Dataproc -> Clusters** is empty after runs.

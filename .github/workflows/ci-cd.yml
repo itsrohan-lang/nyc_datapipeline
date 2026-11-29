@@ -49,6 +49,8 @@ jobs:
       id-token: write # Workload Identity Federation
     env:
       BUCKET: ${{ vars.GCS_BUCKET || 'nyc_taxi_51124112026' }}
+      COMPOSER_ENV: ${{ vars.COMPOSER_ENV || 'nyc-taxi-airflow' }}
+      COMPOSER_LOCATION: ${{ vars.COMPOSER_LOCATION || 'asia-south1' }}
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -63,7 +65,12 @@ jobs:
           printf '%s\n' "${GITHUB_SHA}" > git_sha.txt
           gcloud storage cp git_sha.txt "gs://${BUCKET}/code/${GITHUB_SHA}/git_sha.txt"
           gcloud storage cp git_sha.txt "gs://${BUCKET}/code/latest/git_sha.txt"
-      - name: Publish DAGs and agent tools (the Airflow VM pulls them every minute)
+      - name: Publish DAGs and agent tools to shared GCS
         run: |
           gcloud storage cp dags/*.py "gs://${BUCKET}/dags/"
           gcloud storage cp agents/*.py "gs://${BUCKET}/agents/"
+      - name: Publish DAGs and agent tools to managed Airflow (Composer)
+        run: |
+          DAGS_PREFIX="$(gcloud composer environments describe "${COMPOSER_ENV}" --location "${COMPOSER_LOCATION}" --format='value(config.dagGcsPrefix)')"
+          gcloud storage cp dags/*.py "${DAGS_PREFIX}/"
+          gcloud storage cp agents/*.py "${DAGS_PREFIX}/agents/"

@@ -13,7 +13,7 @@ from typing import Any
 
 PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "project-d744f265-a9df-4eb3-b93")
 REGION = os.environ.get("DATAPROC_REGION", "asia-south1")
-BUCKET = os.environ.get("GCS_BUCKET", "nyc_taxi_51124112026")
+BUCKET = os.environ.get("NYC_TAXI_BUCKET") or os.environ.get("GCS_BUCKET", "nyc_taxi_51124112026")
 LAKE_PREFIX = os.environ.get("GCS_LAKE_PREFIX", "medallion")
 
 MAX_LOG_BYTES = 12_000

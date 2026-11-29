@@ -1,0 +1,2 @@
+apache-airflow-providers-common-ai[google]==1.1.0
+pydantic-ai-slim[google]==2.64.0
