@@ -68,6 +68,7 @@ fi
 cat > /etc/airflow.env <<EOF
 AIRFLOW_HOME=${AF_HOME}
 AIRFLOW__CORE__DAGS_FOLDER=${AF_HOME}/dags
+AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:///${AF_HOME}/airflow.db
 PYTHONPATH=${AF_HOME}
 AIRFLOW__CORE__LOAD_EXAMPLES=False
 GCP_PROJECT_ID=${PROJECT_ID}
@@ -84,8 +85,8 @@ fi
 set -a
 . /etc/airflow.env
 set +a
-runuser -u airflow -- env AIRFLOW_HOME="$AF_HOME" "$AF_HOME/venv/bin/airflow" config update --fix
-runuser -u airflow -- env AIRFLOW_HOME="$AF_HOME" "$AF_HOME/venv/bin/airflow" db migrate
+runuser -u airflow -- env AIRFLOW_HOME="$AF_HOME" AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///${AF_HOME}/airflow.db" "$AF_HOME/venv/bin/airflow" config update --fix || true
+runuser -u airflow -- env AIRFLOW_HOME="$AF_HOME" AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="sqlite:///${AF_HOME}/airflow.db" "$AF_HOME/venv/bin/airflow" db migrate
 
 cat > /etc/systemd/system/airflow.service <<EOF
 [Unit]
