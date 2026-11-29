@@ -66,7 +66,7 @@ cat <<EOF
 VM is booting; the Airflow install takes ~5-8 minutes.
 
 If the Gemini secret had no version, add it now and re-run the startup script to configure the LLM connection:
-  printf '%s' "$GEMINI_API_KEY" | gcloud secrets versions add ${SECRET_NAME} --data-file=-
+  printf '%s' 'YOUR_GEMINI_API_KEY' | gcloud secrets versions add ${SECRET_NAME} --data-file=-
   gcloud compute ssh ${VM} --zone ${ZONE} --command="sudo google_metadata_script_runner startup"
 
 Watch progress:
