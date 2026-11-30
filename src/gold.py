@@ -48,7 +48,11 @@ def run(spark: SparkSession, args) -> None:
     if args.only in ("all", "dim"):
         transform_zones(spark.read.parquet(paths.slv_zones)).write.mode("overwrite").parquet(zones_path)
     if args.only in ("all", "fact"):
-        build_fact(spark.read.parquet(paths.slv_trips), spark.read.parquet(zones_path)) \
+        fact = build_fact(spark.read.parquet(paths.slv_trips), spark.read.parquet(zones_path))
+        # Hash-partition by pickup_date so every day is written by exactly one task.
+        # The partitioned writer then emits one file per day instead of thousands of
+        # tiny files, which keeps Gold promotion (a per-object copy) fast.
+        fact.repartition(F.col("pickup_date")) \
             .write.option("partitionOverwriteMode", "static").mode("overwrite").partitionBy("pickup_date").parquet(trips_path)
 
 

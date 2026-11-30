@@ -168,6 +168,41 @@ def test_gold_stage_writes_stage_tables_without_touching_live(spark, tmp_path):
     assert not (Path(paths.gld_trips) / "_SUCCESS").exists()
 
 
+def test_gold_fact_writes_one_file_per_pickup_date(spark, tmp_path):
+    """Hash-partitioning by pickup_date keeps Gold promotion to one object per day."""
+    import argparse
+    from collections import Counter
+
+    import common
+
+    paths = common.LakePaths.from_root(str(tmp_path / "lake"))
+    spark.createDataFrame(
+        [(1, "Manhattan", "Alpha", "Yellow Zone")],
+        ["location_id", "borough", "zone", "service_zone"],
+    ).write.parquet(paths.slv_zones)
+
+    days = [T(2024, 1, d).date() for d in (1, 2, 3)]
+    rows = [
+        (i, day, T(2024, 1, day.day, 9), T(2024, 1, day.day, 9, 20), 1, 1, 3.5, 20.0,
+         1, 20.0, 4.0, 26.0, 1, 2)
+        for i, day in enumerate(days * 4)
+    ]
+    spark.createDataFrame(
+        rows,
+        ["trip_id", "pickup_date", "pickup_at", "dropoff_at", "vendor_id", "passenger_count",
+         "trip_distance_miles", "trip_duration_minutes", "payment_type_id", "fare_amount",
+         "tip_amount", "total_amount", "pickup_location_id", "dropoff_location_id"],
+    ).repartition(8).write.parquet(paths.slv_trips)
+
+    gold.run(spark, argparse.Namespace(lake_root=paths.root, only="all", gold_stage=True))
+
+    files = list(Path(paths.gld_trips_stage).glob("pickup_date=*/part-*.parquet"))
+    per_day = Counter(p.parent.name for p in files)
+    assert spark.read.parquet(paths.gld_trips_stage).count() == len(rows)
+    assert set(per_day) == {f"pickup_date={day.isoformat()}" for day in days}
+    assert set(per_day.values()) == {1}
+
+
 def test_fact_tables_get_success_marker_with_dynamic_overwrite(spark, tmp_path):
     """Dynamic partition overwrite writes no _SUCCESS; validation needs a fresh marker anyway."""
     import argparse
