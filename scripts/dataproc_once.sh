@@ -12,7 +12,7 @@ REGION="${DATAPROC_REGION:-asia-south1}"  # bucket is ASIA-SOUTH1
 MACHINE="${DATAPROC_MACHINE_TYPE:-n2-highmem-8}"
 CLUSTER="nyc-taxi-manual-$(date +%H%M%S)"
 CODE="gs://${BUCKET}/code/manual"
-PY_FILES="${CODE}/common.py,${CODE}/bronze.py,${CODE}/silver.py,${CODE}/gold.py"
+PY_FILES="${CODE}/common.py,${CODE}/bronze.py,${CODE}/silver.py,${CODE}/gold.py,${CODE}/report.py"
 
 gcloud storage cp src/*.py "${CODE}/"
 

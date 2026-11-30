@@ -50,7 +50,7 @@ def test_dag_loads_and_wiring():
     assert {"validate_output"} == dag.get_task("check_schema_drift").upstream_task_ids
     assert {"validate_output"} == dag.get_task("review_data_quality").upstream_task_ids
     promote = dag.get_task("promote_gold")
-    assert {"check_schema_drift", "review_data_quality"} == promote.upstream_task_ids
+    assert {"download_new_months", "check_schema_drift", "review_data_quality"} == promote.upstream_task_ids
     assert {"validate_output", "delete_cluster", "promote_gold"} == dag.get_task("done").upstream_task_ids
 
 
@@ -151,3 +151,30 @@ def test_copy_staged_gold_replaces_live_tables_and_marks_complete():
         "medallion/gold/gld_dim_taxi_zones/_SUCCESS",
         "medallion/gold/gld_fact_trips/_SUCCESS",
     ]
+
+
+@pytest.mark.parametrize(("promoted_months", "should_run"), [(("07", "08"), True), (("07", "08", "09"), False)])
+def test_skip_only_when_every_raw_file_was_promoted(promoted_months, should_run):
+    """A leftover live Gold marker must not hide a month whose run failed."""
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    try:
+        from airflow.sdk.exceptions import AirflowSkipException
+    except ImportError:
+        from airflow.exceptions import AirflowSkipException
+
+    download = _dag(_load_bag()).get_task("download_new_months").python_callable
+    names = [f"yellow_tripdata_2026-{m}.parquet" for m in ("07", "08", "09")]
+    with patch("google.cloud.storage.Client") as client:
+        client.return_value.list_blobs.return_value = [SimpleNamespace(name=f"raw/{n}") for n in names]
+        blob = client.return_value.bucket.return_value.blob.return_value
+        blob.exists.return_value = True
+        blob.download_as_text.return_value = json.dumps([f"yellow_tripdata_2026-{m}.parquet" for m in promoted_months])
+        params = {"month": "2026-09", "force_rebuild": False}
+        if should_run:
+            assert download(params=params) == names
+        else:
+            with pytest.raises(AirflowSkipException):
+                download(params=params)

@@ -19,6 +19,7 @@ All settings are environment variables (defaults below).
 """
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import urllib.error
@@ -88,6 +89,7 @@ BASE_URL = os.environ.get("TLC_BASE_URL", "https://d37ci6vzurychx.cloudfront.net
 PUBLISH_LAG_MONTHS = 2
 LOOKBACK_MONTHS = 3
 MIN_KEEP_RATIO = 0.90
+STATE_BLOB = f"{LAKE_PREFIX}/_state/promoted_raw_files.json"  # written only after Gold is promoted
 LLM_CONN_ID = os.environ.get("TRIAGE_LLM_CONN_ID", "pydanticai_vertex_default")  # Vertex/ADC, no API key
 
 
@@ -321,9 +323,13 @@ with DAG(
         if not existing and not downloaded:
             raise FileNotFoundError(f"No yellow Parquet files in gs://{BUCKET}/{RAW_PREFIX}/yellow/")
         gold_done = bucket.blob(f"{LAKE_PREFIX}/gold/gld_fact_trips/_SUCCESS").exists()
-        if not downloaded and gold_done and not context["params"].get("force_rebuild"):
+        raw_files = sorted(existing | {f"yellow_tripdata_{ym}.parquet" for ym in downloaded})
+        state = bucket.blob(STATE_BLOB)
+        promoted_files = set(json.loads(state.download_as_text())) if state.exists() else set()
+        # Live Gold existing is not enough: it can be left over from an older run while the newest one failed.
+        if gold_done and set(raw_files) <= promoted_files and not context["params"].get("force_rebuild"):
             raise AirflowSkipException(f"Nothing new to process (not published yet: {not_published or 'none'})")
-        return downloaded
+        return raw_files
 
     create_cluster = DataprocCreateClusterOperator(
         task_id="create_cluster",
@@ -490,7 +496,7 @@ with DAG(
             }
 
     @task(task_id="promote_gold")
-    def promote_gold(quality: dict, schema: dict, report_run_id: str) -> None:  # report_run_id last for Airflow 2 context defaults
+    def promote_gold(quality: dict, schema: dict, report_run_id: str, raw_files: list[str]) -> None:
         """Copy reviewed staged Gold tables to live paths. Only code checks the deterministic gate."""
         from google.cloud import storage
 
@@ -505,6 +511,7 @@ with DAG(
         client = storage.Client(project=PROJECT_ID)
         bucket = client.bucket(BUCKET)
         copy_staged_gold(client, bucket, LAKE_PREFIX)
+        bucket.blob(STATE_BLOB).upload_from_string(json.dumps(raw_files))  # last step: only after a full promotion
         print(f"Promoted staged Gold tables to gs://{BUCKET}/{LAKE_PREFIX}/gold/ for {report_run_id}")
 
     done = EmptyOperator(task_id="done")  # all_success: fails the run if any upstream failed
@@ -513,8 +520,9 @@ with DAG(
     triage = triage_failure(CLUSTER_NAME, RUN_ID)
     schema_review = check_schema_drift(RUN_ID)
     quality_review = review_data_quality(RUN_ID)
-    promoted = promote_gold(quality_review, schema_review, RUN_ID)
-    download_new_months() >> create_cluster >> run_medallion >> validate_output
+    raw_files = download_new_months()
+    promoted = promote_gold(quality_review, schema_review, RUN_ID, raw_files)
+    raw_files >> create_cluster >> run_medallion >> validate_output
     [create_cluster, run_medallion, validate_output] >> cleanup
     [create_cluster, run_medallion, validate_output] >> triage
     validate_output >> [schema_review, quality_review]
