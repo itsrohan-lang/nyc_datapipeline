@@ -71,6 +71,9 @@ jobs:
           gcloud storage cp agents/*.py "gs://${BUCKET}/agents/"
       - name: Publish DAGs and agent tools to managed Airflow (Composer)
         run: |
-          DAGS_PREFIX="$(gcloud composer environments describe "${COMPOSER_ENV}" --location "${COMPOSER_LOCATION}" --format='value(config.dagGcsPrefix)')"
+          if ! DAGS_PREFIX="$(gcloud composer environments describe "${COMPOSER_ENV}" --location "${COMPOSER_LOCATION}" --format='value(config.dagGcsPrefix)' 2>/dev/null)"; then
+            echo "Composer environment ${COMPOSER_ENV} not found; shared GCS copy is current. Skipping managed-Airflow publish."
+            exit 0
+          fi
           gcloud storage cp dags/*.py "${DAGS_PREFIX}/"
           gcloud storage cp agents/*.py "${DAGS_PREFIX}/agents/"

@@ -232,8 +232,9 @@ since been deleted as part of compute cleanup, so re-run the script to recreate 
 
 - Pull request / push: `ruff`, pytest (local Spark), DAG import + wiring test.
 - Push to `main`: copies `src/*.py` to `gs://BUCKET/code/<commit>/` and `gs://BUCKET/code/latest/` (the DAG
-  runs `code/latest`), writes `git_sha.txt` beside them, copies `dags/*.py` and `agents/*.py` to the shared
-  `gs://BUCKET/dags/` and `gs://BUCKET/agents/`, then copies both into the managed Composer DAG bucket.
+  runs `code/latest`), writes `git_sha.txt` beside them, and copies `dags/*.py` and `agents/*.py` to the shared
+  `gs://BUCKET/dags/` and `gs://BUCKET/agents/`. It also copies both into the managed Composer DAG bucket when
+  that environment exists; after compute cleanup the step skips cleanly when `COMPOSER_ENV` is absent.
 
 ## Trial-account notes
 
