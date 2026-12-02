@@ -101,10 +101,11 @@ coverage, rejected rows and schema changes without reading raw trip data. The de
 
 ## Airflow DAG screenshot
 
-![Airflow DAG](docs/images/airflow-dag.png)
+![Airflow DAG UI](docs/images/airflow-dag.png)
 
-The DAG runs on `0 6 15 * *` with `catchup=False` and `max_active_runs=1`. The graph above is a rendered view
-of the checked-in DAG wiring (the Composer UI was deleted during compute cleanup):
+Actual Airflow UI screenshot from the validated Composer run `composer_hitl_20261130a` (manual run starting
+`2026-11-30 11:21:48`, duration `12:07:48`). The DAG runs on `0 6 15 * *` with `catchup=False` and
+`max_active_runs=1`:
 
 1. `download_new_months` skips months that are already present in the lake.
 2. `create_cluster` creates the single-node Spark cluster.
