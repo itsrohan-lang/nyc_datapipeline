@@ -1,6 +1,6 @@
 # NYC Taxi medallion pipeline on GCP
 
-[![ci-cd](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml)
+[![ci-cd](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml)
 
 Batch medallion pipeline over 94 months of NYC yellow-taxi data. Cloud Composer (Airflow 3) orchestrates an
 ephemeral Dataproc Spark cluster; GitHub Actions runs lint, tests and DAG checks, then deploys code to GCS on
@@ -229,7 +229,7 @@ since been deleted as part of compute cleanup, so re-run the script to recreate 
 
 ## 5. CI/CD
 
-[![ci-cd](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml)
+[![ci-cd](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml)
 
 - Pull request / push: `ruff`, pytest (local Spark), DAG import + wiring test.
 - Push to `main`: copies `src/*.py` to `gs://BUCKET/code/<commit>/` and `gs://BUCKET/code/latest/` (the DAG
