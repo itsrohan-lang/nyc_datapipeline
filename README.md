@@ -14,7 +14,7 @@ promote -> cleanup`.
 
 ## Architecture
 
-![Architecture](docs/images/architecture.png)
+![Architecture on GCP](docs/images/architecture-gcp.png)
 
 - **Airflow (Cloud Composer)** schedules the run, submits Dataproc jobs, pauses on human-review actions and
   always runs cleanup.
