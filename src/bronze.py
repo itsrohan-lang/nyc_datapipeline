@@ -29,6 +29,7 @@ TRIP_COLUMNS = {
 
 
 def list_parquet_files(spark: SparkSession, root: str) -> list[str]:
+    """Recursively list Parquet URIs under root via Hadoop FS (works on local disk and GCS)."""
     path = spark._jvm.org.apache.hadoop.fs.Path(root)
     iterator = path.getFileSystem(spark._jsc.hadoopConfiguration()).listFiles(path, True)
     files = []
@@ -40,6 +41,7 @@ def list_parquet_files(spark: SparkSession, root: str) -> list[str]:
 
 
 def standardize_trips(df: DataFrame, source_file: str) -> DataFrame:
+    """Project canonical Bronze columns with explicit casts and append lineage metadata."""
     return (
         df.select(*[F.col(name).cast(dtype).alias(name) for name, dtype in TRIP_COLUMNS.items()])
         .withColumn("source_file", F.lit(source_file))
@@ -48,6 +50,7 @@ def standardize_trips(df: DataFrame, source_file: str) -> DataFrame:
 
 
 def build_bronze_trips(spark: SparkSession, trip_path: str, out_path: str, files: list[str] | None = None) -> None:
+    """Read each monthly file independently before unioning so schema drift is cast per-file."""
     files = files if files is not None else list_parquet_files(spark, trip_path)
     if not files:
         raise FileNotFoundError(f"No Parquet files found under {trip_path}")
@@ -56,6 +59,7 @@ def build_bronze_trips(spark: SparkSession, trip_path: str, out_path: str, files
 
 
 def build_bronze_zones(spark: SparkSession, zone_path: str, out_path: str) -> None:
+    """Ingest taxi_zone_lookup.csv into Bronze Parquet with file and timestamp lineage."""
     (
         spark.read.option("header", True).option("inferSchema", True).csv(zone_path)
         .withColumn("source_file", F.input_file_name())
@@ -65,9 +69,11 @@ def build_bronze_zones(spark: SparkSession, zone_path: str, out_path: str) -> No
 
 
 def run(spark: SparkSession, args) -> None:
+    """Execute Bronze fact and/or dimension ingestion according to --only."""
     paths = LakePaths.from_root(args.lake_root)
     if args.only in ("all", "fact"):
         files = list_parquet_files(spark, args.trip_path)
+        # Snapshot raw schemas first so schema-drift triage works even if standardize_trips fails.
         report.write_source_columns(
             spark, paths.root, getattr(args, "run_id", "manual"), files, root=args.trip_path.rstrip("/")
         )
@@ -77,6 +83,7 @@ def run(spark: SparkSession, args) -> None:
 
 
 def main(argv=None) -> None:
+    """CLI entrypoint for standalone Bronze job."""
     args = base_parser("Bronze layer").parse_args(argv)
     spark = get_spark("nyc-taxi-bronze")
     try:

@@ -60,6 +60,7 @@ def build_agent(model_name: str = DEFAULT_MODEL, api_key: str | None = None):
 
 
 def build_prompt(fixture: dict) -> str:
+    """Format fixture artifacts inside untrusted-data boundaries for Gemini triage."""
     artifacts = wrap_untrusted({
         "job_status": fixture.get("job_status", {}),
         "driver_log": fixture.get("driver_log", ""),
@@ -76,6 +77,7 @@ def build_prompt(fixture: dict) -> str:
 
 
 def _as_dict(output: Any) -> dict:
+    """Normalize dict, Pydantic model, or dataclass outputs from pydantic-ai."""
     if isinstance(output, dict):
         return output
     if hasattr(output, "model_dump"):
@@ -86,6 +88,7 @@ def _as_dict(output: Any) -> dict:
 
 
 def _usage_dict(result: Any) -> dict[str, int]:
+    """Extract token and request counts across pydantic-ai versions."""
     usage = getattr(result, "usage", None)
     if callable(usage):  # pydantic-ai < 2 exposed usage() as a method
         usage = usage()
@@ -109,6 +112,7 @@ def _is_capacity_error(exc: Exception) -> bool:
 
 
 def _run_with_retry(agent: Any, prompt: str) -> Any:
+    """Invoke the agent with exponential backoff on Vertex 403/429 capacity errors."""
     for attempt in range(MAX_MODEL_ATTEMPTS):
         try:
             return agent.run_sync(prompt, output_type=LiveDiagnosis)
@@ -142,12 +146,14 @@ def live_agent_fn(agent: Any):
 
 
 def run_live_eval(agent: Any, fixtures: list[dict] | None = None, model_name: str = DEFAULT_MODEL) -> dict:
+    """Run the triage scoring harness against a live Gemini agent."""
     report = run_eval(live_agent_fn(agent), fixtures)
     report["model"] = model_name
     return report
 
 
 def main() -> None:
+    """CLI entrypoint to evaluate saved failure fixtures against Vertex Gemini."""
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)

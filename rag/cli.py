@@ -11,6 +11,7 @@ from rag.ingest import ingest_pipeline
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build CLI subcommands for ingest, one-shot query, and interactive chat."""
     parser = argparse.ArgumentParser(description="NYC Taxi Gold Hybrid RAG CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -90,6 +91,7 @@ def _handle_llm_error(rag: HybridGoldRag, question: str, exc: Exception, *, k: i
 
 
 def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for ingest, query, and chat modes."""
     args = build_parser().parse_args(argv)
     cfg = RagConfig.from_env()
 

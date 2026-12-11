@@ -124,6 +124,7 @@ def test_validate_readonly_sql_rejects_unsafe_queries(bad_sql: str):
 
 
 def test_execute_readonly_sql_enforces_byte_cap_on_dry_run():
+    pytest.importorskip("google.cloud.bigquery")
     cfg = RagConfig(max_bytes_billed=1000)
     calls = []
 
@@ -138,6 +139,7 @@ def test_execute_readonly_sql_enforces_byte_cap_on_dry_run():
 
 
 def test_execute_readonly_sql_returns_rows_and_truncates():
+    pytest.importorskip("google.cloud.bigquery")
     cfg = RagConfig(max_bytes_billed=10_000_000)
 
     class FakeRow(dict):

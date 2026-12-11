@@ -19,6 +19,7 @@ EMBED_BATCH_SIZE = 50
 
 
 def create_embeddings(cfg: RagConfig) -> Any:
+    """Instantiate Vertex AI text embeddings for BigQuery Vector Search."""
     from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
     return GoogleGenerativeAIEmbeddings(
@@ -33,6 +34,7 @@ def create_vector_store(
     cfg: RagConfig,
     embeddings: Any | None = None,
 ) -> Any:
+    """Connect to BigQueryVectorStore using cfg.bq_dataset as temp dataset to avoid extra dataset creation."""
     from langchain_google_community import BigQueryVectorStore
 
     emb = embeddings or create_embeddings(cfg)
@@ -70,11 +72,13 @@ def recreate_vector_table(bq_client: Any, cfg: RagConfig) -> None:
 
 
 def _clean_metadata(doc: Document) -> dict[str, str]:
+    """Normalize metadata to non-None strings matching DOCUMENT_EXTRA_FIELDS."""
     meta = doc.metadata or {}
     return {field: str(meta.get(field) or "") for field in DOCUMENT_EXTRA_FIELDS}
 
 
 def _embed_with_retry(embeddings: Any, texts: list[str], attempts: int = 5) -> list[list[float]]:
+    """Embed a document batch with exponential backoff on transient quota/availability errors."""
     for attempt in range(attempts):
         try:
             return embeddings.embed_documents(texts)

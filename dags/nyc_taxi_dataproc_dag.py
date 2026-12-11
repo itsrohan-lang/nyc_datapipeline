@@ -213,6 +213,7 @@ CLUSTER_CONFIG = {
 
 # ---------------------------------------------------------------- helpers
 def _target_month(context) -> str:
+    """Return the YYYY-MM target month from params or logical_date minus publish lag."""
     override = (context["params"].get("month") or "").strip()
     if override:
         pendulum.from_format(override, "YYYY-MM")  # raises on a bad value
@@ -240,6 +241,7 @@ def _download(url: str, dest: Path) -> int | None:
 
 
 def _job(main_file: str, args: list[str], extra_modules: bool, job_id: str) -> dict:
+    """Build a Dataproc PySpark job payload tuned for a single-node 64 GB VM."""
     pyspark_job = {
         "main_python_file_uri": f"{CODE_URI}/{main_file}",
         "args": args,
@@ -292,6 +294,7 @@ with DAG(
 
     @task(retries=3, retry_delay=timedelta(minutes=2))
     def download_new_months(**context) -> list[str]:
+        """Fetch missing TLC lookback months to GCS; skip only when every raw file was promoted."""
         from google.cloud import storage
 
         target = pendulum.from_format(_target_month(context), "YYYY-MM")
@@ -391,6 +394,7 @@ with DAG(
         retry_delay=timedelta(minutes=1),
     )
     def delete_cluster(cluster_name: str) -> None:  # passed as an argument so Jinja renders it
+        """Delete the ephemeral Dataproc cluster, ignoring NotFound on skipped/already-cleaned runs."""
         from airflow.providers.google.cloud.hooks.dataproc import DataprocHook
         from google.api_core.exceptions import NotFound
 
@@ -423,6 +427,7 @@ with DAG(
             hitl_timeout=timedelta(hours=4),
         )
         def triage_failure(cluster_name: str, report_run_id: str) -> str:
+            """Prompt template for advisory failure diagnosis when any Dataproc task fails."""
             return (
                 f"Diagnose why pipeline run {report_run_id} failed on Dataproc cluster {cluster_name}. "
                 "Call get_dataproc_job_log for job status/driver logs and get_run_report for row counts, "
@@ -447,6 +452,7 @@ with DAG(
             hitl_timeout=timedelta(hours=4),
         )
         def check_schema_drift(report_run_id: str) -> str:
+            """Prompt template for advisory schema-drift review before Gold promotion."""
             return (
                 f"Review source-file columns for run {report_run_id}. Call get_schema_drift once and return a "
                 "SchemaFinding with the exact new/missing column names and a short recommendation."
@@ -471,6 +477,7 @@ with DAG(
             hitl_timeout=timedelta(hours=4),
         )
         def review_data_quality(report_run_id: str) -> str:
+            """Prompt template for advisory data-quality review before Gold promotion."""
             return (
                 f"Review quality for run {report_run_id}. Call get_quality_metrics once and return a QualityFinding. "
                 "Mention keep ratio, rejection counts by filter, row counts by month and the deterministic gate."

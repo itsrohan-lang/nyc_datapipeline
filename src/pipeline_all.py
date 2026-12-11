@@ -16,6 +16,7 @@ from common import base_parser, get_spark
 
 
 def main(argv=None) -> None:
+    """Execute Bronze -> Silver -> Gold sequentially in a single SparkSession."""
     args = base_parser("NYC taxi medallion pipeline (Bronze -> Silver -> Gold)").parse_args(argv)
     spark = get_spark("nyc-taxi-medallion")
     try:

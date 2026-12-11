@@ -82,11 +82,13 @@ def scrub(value: Any) -> Any:
 
 
 def wrap_untrusted(payload: dict) -> str:
+    """Scrub secrets/PII from payload and wrap serialized JSON in untrusted-data delimiters."""
     body = json.dumps(scrub(payload), indent=2, sort_keys=True, default=str)
     return f"{UNTRUSTED_OPEN}{body}{UNTRUSTED_CLOSE}"
 
 
 def _dataproc_client():
+    """Construct a regional Dataproc JobControllerClient."""
     from google.cloud import dataproc_v1
 
     return dataproc_v1.JobControllerClient(
@@ -95,12 +97,14 @@ def _dataproc_client():
 
 
 def _storage_client():
+    """Construct a GCS client bound to PROJECT_ID."""
     from google.cloud import storage
 
     return storage.Client(project=PROJECT_ID)
 
 
 def _gs_parts(uri: str) -> tuple[str, str]:
+    """Split a gs://bucket/blob URI into (bucket, blob)."""
     if not uri.startswith("gs://"):
         raise ValueError(f"Not a GCS URI: {uri}")
     bucket, _, blob = uri[5:].partition("/")
@@ -108,6 +112,7 @@ def _gs_parts(uri: str) -> tuple[str, str]:
 
 
 def _read_json_blob(uri: str) -> dict:
+    """Download and parse a JSON GCS object, returning {} when absent."""
     bucket_name, blob_name = _gs_parts(uri)
     blob = _storage_client().bucket(bucket_name).blob(blob_name)
     if not blob.exists():
@@ -116,6 +121,7 @@ def _read_json_blob(uri: str) -> dict:
 
 
 def _artifact_uri(run_id: str, name: str) -> str:
+    """Return the gs:// URI for a report artifact under reports/<run_id>/."""
     return f"gs://{BUCKET}/{LAKE_PREFIX}/reports/{run_id}/{name}"
 
 
@@ -133,6 +139,7 @@ def _tail_blob(uri: str, limit: int = MAX_LOG_BYTES) -> str:
 
 
 def _state_name(job: Any) -> str:
+    """Map Dataproc JobStatus.State enum integer to a readable state string."""
     state = int(job.status.state)
     return _JOB_STATES.get(state, str(state))
 

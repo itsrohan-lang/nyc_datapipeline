@@ -21,6 +21,10 @@ promote -> cleanup`.
 - **Dataproc (Spark)** builds Bronze lineage, typed/validated/de-duplicated Silver, and Gold dimension + fact.
   Gold is written to `*_stage` first.
 - **GCS** holds raw files, the medallion layers and per-run report artifacts.
+- **BigQuery & LangChain Hybrid RAG (`rag/`)** sits downstream of promoted Gold: external tables (`gld_fact_trips`,
+  `gld_dim_taxi_zones`) plus a materialized `gld_monthly_summary` table in `asia-south1`, a `BigQueryVectorStore`
+  (`rag_knowledge_base`) indexed with Vertex `text-embedding-005`, and a guarded router + Text-to-SQL chain.
+  See [`docs/rag-architecture.md`](docs/rag-architecture.md).
 - **Agents are read-only advisors.** Schema-drift and quality reviews use Airflow 3 HITL review. Failure
   triage runs only when a task fails. Tool output is treated as untrusted, secret-scrubbed data; the agents
   never write data or decide pass/fail.
@@ -146,10 +150,11 @@ evals/                          offline and saved-log Gemini triage evals
 rag/                            LangChain Hybrid RAG over promoted Gold (BigQuery Vector Search + guarded SQL)
 dags/nyc_taxi_dataproc_dag.py   download -> cluster -> staged pipeline -> validate -> review -> promote -> cleanup
 dags/nyc_taxi_rag_dag.py        Asset-triggered RAG refresh after promote_gold
-scripts/                        setup_gcp.sh, run_local.sh, dataproc_once.sh, run_rag.sh
-.github/workflows/ci-cd.yml     lint + tests + DAG check on every PR/push; deploy code to GCS on main
+scripts/                        setup_gcp.sh, run_local.sh, dataproc_once.sh, create_composer_env.sh, create_airflow_vm.sh, run_rag.sh
+.github/workflows/ci-cd.yml     lint + tests + DAG check + RAG tests on PR/push; deploy code to GCS on main
 docs/images/                    architecture, DAG, quality-report and performance evidence
 docs/samples/                   sampled Bronze/Silver/Gold output
+docs/rag-architecture.md        BigQuery Gold schema, vector corpus, SQL guardrails, and remaining roadmap
 ```
 
 ## 1. Test locally (layer by layer)
@@ -218,7 +223,7 @@ script also grants `roles/composer.worker` for Composer and CI.
 
 The script installs `apache-airflow-providers-common-ai[google]` and `pydantic-ai-slim[google]` from
 `composer-requirements.txt`, exports `AIRFLOW_CONN_PYDANTICAI_VERTEX_DEFAULT` with
-`google-cloud:gemini-3.8-flash`, and copies both `dags/*.py` and the `agents/` package into Composer's DAG
+`google-cloud:gemini-3.8-flash`, and copies `dags/*.py`, `agents/*.py`, and `rag/*.py` into Composer's DAG
 bucket. HITL reviews appear in the Composer UI under **Required Actions**. Open the UI with:
 
 ```bash
@@ -233,10 +238,10 @@ since been deleted as part of compute cleanup, so re-run the script to recreate 
 
 [![ci-cd](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/itsrohan-lang/nyc_datapipeline/actions/workflows/ci-cd.yml)
 
-- Pull request / push: `ruff`, pytest (local Spark), DAG import + wiring test.
+- Pull request / push: `ruff check .`, Spark + unit tests (`requirements-dev.txt`), Airflow DAG import + wiring tests (`tests/test_dag.py`), and RAG unit + SQL-guardrail tests (`tests/test_rag.py` with `requirements-rag.txt`).
 - Push to `main`: copies `src/*.py` to `gs://BUCKET/code/<commit>/` and `gs://BUCKET/code/latest/` (the DAG
-  runs `code/latest`), writes `git_sha.txt` beside them, and copies `dags/*.py` and `agents/*.py` to the shared
-  `gs://BUCKET/dags/` and `gs://BUCKET/agents/`. It also copies both into the managed Composer DAG bucket when
+  runs `code/latest`), writes `git_sha.txt` beside them, and copies `dags/*.py`, `agents/*.py`, and `rag/*.py` to the shared
+  `gs://BUCKET/dags/`, `gs://BUCKET/agents/`, and `gs://BUCKET/rag/`. It also copies them into the managed Composer DAG bucket when
   that environment exists; after compute cleanup the step skips cleanly when `COMPOSER_ENV` is absent.
 
 ## 6. Hybrid RAG over Promoted Gold (`rag/`)
@@ -250,11 +255,15 @@ with `_SUCCESS` markers and run reports in GCS):
 - **BigQuery Vector Search (`rag/ingest.py`, `rag/documents.py`)**: Embeds compact Gold monthly/annual/borough
   summaries, the 265-zone lookup reference, scrubbed run reports (`report.json`), and BigQuery SQL schema guides
   via `GoogleGenerativeAIEmbeddings` (`text-embedding-005`) into `BigQueryVectorStore` (`rag_knowledge_base`).
-- **Guarded Hybrid Router + Text-to-SQL (`rag/chain.py`)**: Routes questions via `ChatGoogleGenerativeAI`
-  (`gemini-3.8-flash`) across vector retrieval, read-only dry-run-capped BigQuery SQL (with 1-shot SQL repair), or
-  both, then synthesizes grounded answers.
+- **Guarded Hybrid Router + Text-to-SQL (`rag/chain.py`)**: Single-pass structured planner routes questions across
+  vector retrieval, read-only `dry_run`-capped BigQuery SQL (`5 GiB` max, with 1-shot SQL repair), or both, then
+  synthesizes grounded answers via OpenRouter (`OPENROUTER_API_KEY`, default `openai/gpt-4o-mini`), Google AI Studio
+  (`GEMINI_API_KEY`, default `gemini-2.5-flash`), or Vertex AI (`gemini-3.8-flash`).
 - **Airflow Hook (`dags/nyc_taxi_rag_dag.py`)**: `nyc_taxi_dataproc.promote_gold` emits the `GOLD_DATASET` asset,
   triggering `nyc_taxi_gold_rag` (`verify_gold_promoted -> refresh_gold_rag -> verify_rag_vector_search`).
+
+Full details (BigQuery schemas, corpus breakdown, environment variables, and remaining backlog) are in
+[`docs/rag-architecture.md`](docs/rag-architecture.md).
 
 ```bash
 uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requirements-rag.txt

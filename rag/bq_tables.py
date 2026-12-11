@@ -17,6 +17,8 @@ _STRING_OR_COMMENT_RE = re.compile(r"'(?:\\.|[^'])*'|\"(?:\\.|[^\"])*\"|--[^\n]*
 
 @dataclass(frozen=True)
 class SqlExecutionResult:
+    """Structured output and scan metadata from a guarded BigQuery read-only query."""
+
     sql: str
     columns: list[str]
     rows: list[dict[str, Any]]
@@ -117,6 +119,7 @@ def refresh_monthly_summary_table(bq_client: Any, cfg: RagConfig) -> int:
 
 
 def strip_sql_fences(sql: str) -> str:
+    """Remove optional markdown SQL fences and trailing semicolons from LLM output."""
     cleaned = sql.strip()
     match = _CODE_FENCE_RE.match(cleaned)
     if match:
@@ -200,6 +203,7 @@ def execute_readonly_sql(
 
 
 def _json_safe(value: Any) -> Any:
+    """Coerce BigQuery DATE/TIMESTAMP/Decimal values into JSON-serializable primitives."""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)

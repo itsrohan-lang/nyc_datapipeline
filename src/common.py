@@ -14,6 +14,8 @@ DEFAULT_LAKE_ROOT = f"{DEFAULT_BUCKET}/medallion"
 
 @dataclass(frozen=True)
 class LakePaths:
+    """Canonical Bronze, Silver, live Gold, and staged Gold paths under a lake root."""
+
     root: str
     brz_trips: str
     brz_zones: str
@@ -26,6 +28,7 @@ class LakePaths:
 
     @classmethod
     def from_root(cls, lake_root: str) -> LakePaths:
+        """Build layer and stage URIs relative to a local path or GCS lake root."""
         root = lake_root.rstrip("/")
         return cls(
             root=root,
@@ -41,15 +44,17 @@ class LakePaths:
 
 
 def get_spark(app_name: str) -> SparkSession:
+    """Create or reuse a SparkSession pinned to UTC with Adaptive Query Execution."""
     return (
         SparkSession.builder.appName(app_name)
-        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.session.timeZone", "UTC")  # keep partition dates consistent across local/Dataproc
         .config("spark.sql.adaptive.enabled", "true")
         .getOrCreate()
     )
 
 
 def base_parser(description: str) -> argparse.ArgumentParser:
+    """Shared CLI flags used across bronze, silver, gold, pipeline_all, and validate."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--trip-path", default=DEFAULT_TRIP_PATH, help="Prefix containing Yellow Taxi Parquet files only")
     parser.add_argument("--taxi-zone-path", default=DEFAULT_ZONE_PATH, help="taxi_zone_lookup.csv location")

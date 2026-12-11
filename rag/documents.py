@@ -56,6 +56,7 @@ def _metadata(
     month: str = "",
     run_id: str = "",
 ) -> dict[str, str]:
+    """Use non-None strings so BigQuery DataFrame uploads always infer STRING columns."""
     return {
         "doc_type": doc_type,
         "source": source,
@@ -76,6 +77,7 @@ def _weighted_avg(numerator: float | None, denominator: float | None) -> float:
 
 
 def build_dataset_overview_documents(bq_client: Any, cfg: RagConfig) -> list[Document]:
+    """Build a single dataset-wide summary document covering totals, boroughs, and top corridors."""
     totals_rows = _run_bq(
         bq_client,
         cfg,
@@ -163,6 +165,7 @@ def build_dataset_overview_documents(bq_client: Any, cfg: RagConfig) -> list[Doc
 
 
 def build_yearly_summary_documents(bq_client: Any, cfg: RagConfig) -> list[Document]:
+    """Build one annual Gold KPI summary document per pickup year."""
     rows = _run_bq(
         bq_client,
         cfg,
@@ -229,6 +232,7 @@ def build_yearly_summary_documents(bq_client: Any, cfg: RagConfig) -> list[Docum
 
 
 def build_monthly_summary_documents(bq_client: Any, cfg: RagConfig) -> list[Document]:
+    """Build one monthly summary document per YYYY-MM with borough breakdown and top 5 corridors."""
     borough_rows = _run_bq(
         bq_client,
         cfg,
@@ -323,6 +327,7 @@ def build_monthly_summary_documents(bq_client: Any, cfg: RagConfig) -> list[Docu
 
 
 def build_zone_dimension_documents(bq_client: Any, cfg: RagConfig) -> list[Document]:
+    """Group all 265 NYC TLC taxi zones by borough for accurate entity disambiguation."""
     rows = _run_bq(
         bq_client,
         cfg,
@@ -441,6 +446,7 @@ def build_run_report_documents(storage_client: Any, cfg: RagConfig) -> list[Docu
 
 
 def build_schema_guide_documents(cfg: RagConfig) -> list[Document]:
+    """Build BigQuery table guides, weighted-average formulas, and vetted GoogleSQL examples."""
     guides = [
         (
             f"BigQuery Table Guide: `{cfg.summary_table_id}` (PRIMARY table for monthly/yearly/borough/zone analytics)\n"

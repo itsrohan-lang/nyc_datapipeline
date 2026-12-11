@@ -29,6 +29,7 @@ def build_parser():
 
 
 def main(argv=None) -> None:
+    """Verify _SUCCESS markers, validate row-count invariants, and write reports/<run_id>/report.json."""
     import report
     from common import LakePaths, get_spark
 
@@ -48,11 +49,13 @@ def main(argv=None) -> None:
         conf = spark._jsc.hadoopConfiguration()
 
         def assert_success(table_path: str) -> None:
+            """Fail fast if a Spark job did not finish writing _SUCCESS."""
             marker = fs_path(f"{table_path}/_SUCCESS")
             if not marker.getFileSystem(conf).exists(marker):
                 raise ValueError(f"{table_path} has no _SUCCESS marker: the Spark write did not finish")
 
         def count_rows(table_path: str) -> int:
+            """Verify _SUCCESS and return Parquet row count."""
             assert_success(table_path)
             return spark.read.parquet(table_path).count()
 

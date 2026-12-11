@@ -34,6 +34,7 @@ with DAG(
 
     @task(task_id="verify_gold_promoted")
     def verify_gold_promoted() -> dict[str, str]:
+        """Ensure promoted Gold _SUCCESS markers exist before updating BigQuery tables."""
         from google.cloud import storage
 
         from rag.bq_tables import verify_promoted_gold_ready
@@ -53,6 +54,7 @@ with DAG(
         retry_delay=timedelta(minutes=2),
     )
     def refresh_gold_rag(**context) -> dict:
+        """Sync BigQuery Gold external/summary tables and rebuild BigQuery Vector Search."""
         from rag.config import RagConfig
         from rag.ingest import ingest_pipeline
 
@@ -64,6 +66,7 @@ with DAG(
 
     @task(task_id="verify_rag_vector_search")
     def verify_rag_vector_search(summary: dict) -> dict:
+        """Verify indexed row counts and embedding retrieval without depending on a chat LLM."""
         from google.cloud import bigquery
 
         from rag.config import RagConfig

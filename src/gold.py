@@ -12,6 +12,7 @@ from common import LakePaths, base_parser, get_spark
 
 
 def transform_zones(silver: DataFrame) -> DataFrame:
+    """Fill missing zone labels with 'Unknown' for clean downstream Gold joins."""
     return silver.select(
         "location_id",
         F.coalesce("borough", F.lit("Unknown")).alias("borough"),
@@ -21,6 +22,7 @@ def transform_zones(silver: DataFrame) -> DataFrame:
 
 
 def build_fact(silver_trips: DataFrame, gold_zones: DataFrame) -> DataFrame:
+    """Enrich Silver trips with pickup/dropoff zone names (left joins preserve unmapped IDs) and tip_percentage."""
     return (
         silver_trips.alias("t")
         .join(gold_zones.alias("pu"), F.col("t.pickup_location_id") == F.col("pu.location_id"), "left")
@@ -34,6 +36,7 @@ def build_fact(silver_trips: DataFrame, gold_zones: DataFrame) -> DataFrame:
             F.col("do.borough").alias("dropoff_borough"),
             F.col("do.zone").alias("dropoff_zone"),
             F.round(
+                # Guard division by zero/negative fares; invalid fares yield NULL tip_percentage.
                 F.when(F.col("t.fare_amount") > 0, F.col("t.tip_amount") / F.col("t.fare_amount") * 100), 2
             ).alias("tip_percentage"),
         )
@@ -41,6 +44,7 @@ def build_fact(silver_trips: DataFrame, gold_zones: DataFrame) -> DataFrame:
 
 
 def run(spark: SparkSession, args) -> None:
+    """Build Gold dimension and/or fact tables (writing to *_stage when --gold-stage is set)."""
     paths = LakePaths.from_root(args.lake_root)
     staging = getattr(args, "gold_stage", False)
     zones_path = paths.gld_zones_stage if staging else paths.gld_zones
@@ -57,6 +61,7 @@ def run(spark: SparkSession, args) -> None:
 
 
 def main(argv=None) -> None:
+    """CLI entrypoint for standalone Gold job."""
     args = base_parser("Gold layer").parse_args(argv)
     spark = get_spark("nyc-taxi-gold")
     try:

@@ -23,6 +23,8 @@ DEFAULT_MAX_BYTES_BILLED = 5 * 1024 * 1024 * 1024  # 5 GiB scan safety cap
 
 @dataclass(frozen=True)
 class RagConfig:
+    """Resolved GCP, BigQuery, vector store, and LLM provider settings for the RAG pipeline."""
+
     project_id: str = DEFAULT_PROJECT_ID
     bucket: str = DEFAULT_BUCKET
     lake_prefix: str = DEFAULT_LAKE_PREFIX
@@ -43,6 +45,7 @@ class RagConfig:
 
     @classmethod
     def from_env(cls) -> RagConfig:
+        """Load configuration from environment variables with OpenRouter/Gemini/Vertex auto-detection."""
         bucket = os.environ.get("NYC_TAXI_BUCKET") or os.environ.get("GCS_BUCKET", DEFAULT_BUCKET)
         openrouter_key = os.environ.get("OPENROUTER_API_KEY") or None
         gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or None

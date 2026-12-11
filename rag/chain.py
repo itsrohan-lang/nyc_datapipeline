@@ -51,6 +51,8 @@ class SqlDraft(BaseModel):
 
 @dataclass(frozen=True)
 class RagAnswer:
+    """Final synthesized answer accompanied by routing metadata, executed SQL, and vector sources."""
+
     question: str
     answer: str
     route: str
@@ -87,6 +89,7 @@ def extract_message_text(message: Any) -> str:
 
 
 def _invoke_with_retry(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Retry transient 403/429 capacity or rate-limit responses with exponential backoff."""
     for attempt in range(MAX_CAPACITY_ATTEMPTS):
         try:
             return fn(*args, **kwargs)
@@ -102,6 +105,7 @@ def _invoke_with_retry(fn: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 def create_chat_model(cfg: RagConfig) -> Any:
+    """Construct the LangChain chat model for OpenRouter, Google AI Studio, or Vertex AI."""
     if cfg.llm_provider == "openrouter":
         from langchain_openai import ChatOpenAI
 
@@ -304,6 +308,7 @@ class HybridGoldRag:
         ]
 
     def invoke(self, question: str, *, k: int | None = None) -> RagAnswer:
+        """Plan retrieval/SQL, run BigQuery Vector Search and/or guarded SQL, and synthesize an answer."""
         top_k = k or self.k
         schemas = self._schemas()
         decision: RouteDecision = _invoke_with_retry(

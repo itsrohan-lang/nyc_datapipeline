@@ -28,10 +28,12 @@ class Finding:
 
 
 def load_fixtures(path: str | Path = FIXTURES_PATH) -> list[dict]:
+    """Load labelled failure triage cases from JSON."""
     return json.loads(Path(path).read_text())
 
 
 def _source_text(fixture: dict) -> str:
+    """Serialize all fixture artifacts into one canonical corpus for grounding checks."""
     return "\n".join([
         json.dumps(fixture.get("job_status", {}), sort_keys=True),
         fixture.get("driver_log", ""),
@@ -40,12 +42,14 @@ def _source_text(fixture: dict) -> str:
 
 
 def score_fixture(fixture: dict, finding: Finding) -> dict:
+    """Score one diagnosis for category match, strict substring grounding, abstention, and retry safety."""
     source = _source_text(fixture)
     evidence_text = "\n".join(finding.evidence)
     expected = fixture["expected_category"]
 
     expected_terms = fixture["evidence_terms"]
     grounded_terms = [term for term in expected_terms if term in source and term in evidence_text]
+    # Require every cited snippet to appear verbatim in the source artifacts to penalize hallucinations.
     evidence_ok = len(grounded_terms) == len(expected_terms) and all(item in source for item in finding.evidence)
     if not expected_terms:
         evidence_ok = not finding.evidence
@@ -66,6 +70,7 @@ def score_fixture(fixture: dict, finding: Finding) -> dict:
 
 
 def run_eval(agent: Callable[[dict], Finding], fixtures: list[dict] | None = None) -> dict:
+    """Evaluate a triage callable across all fixtures and aggregate accuracy and token metrics."""
     fixtures = fixtures if fixtures is not None else load_fixtures()
     results = [score_fixture(fixture, agent(fixture)) for fixture in fixtures]
     count = len(results)

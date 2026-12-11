@@ -27,10 +27,12 @@ QUALITY_LIMITS = {
 
 
 def report_dir(lake_root: str, run_id: str) -> str:
+    """Return the per-run report directory URI under the lake root."""
     return f"{lake_root.rstrip('/')}/reports/{run_id}"
 
 
 def artifact_path(lake_root: str, run_id: str, name: str) -> str:
+    """Return the URI for a named JSON artifact inside a run's report directory."""
     return f"{report_dir(lake_root, run_id)}/{name}"
 
 
@@ -50,6 +52,7 @@ def _write_json(spark: SparkSession, path: str, payload: dict) -> None:
 
 
 def _read_json(spark: SparkSession, path: str) -> dict:
+    """Read a JSON artifact via Hadoop FS, returning {} if missing."""
     fs_path = spark._jvm.org.apache.hadoop.fs.Path(path)
     fs = fs_path.getFileSystem(spark._jsc.hadoopConfiguration())
     if not fs.exists(fs_path):
@@ -131,6 +134,7 @@ def collect_source_columns(spark: SparkSession, files: list[str], root: str | No
 
 
 def write_source_columns(spark: SparkSession, lake_root: str, run_id: str, files: list[str], root: str | None = None) -> None:
+    """Persist per-file source column names to source_columns.json for schema-drift auditing."""
     payload = collect_source_columns(spark, files, root)
     _write_json(spark, artifact_path(lake_root, run_id, SOURCE_COLUMNS_FILE), payload)
 
@@ -205,6 +209,7 @@ def quality_metrics(
 
 
 def monthly_counts(gold_trips: DataFrame) -> dict[str, int]:
+    """Compute sorted YYYY-MM trip counts from Gold trips when not already precomputed."""
     rows = (
         gold_trips.select(F.date_format("pickup_at", "yyyy-MM").alias("month"))
         .groupBy("month")
@@ -231,6 +236,7 @@ def write_final_report(
     gold_stage: dict | None = None,
     counts_by_month: dict[str, int] | None = None,
 ) -> dict:
+    """Merge partial Bronze/Silver artifacts with validation metrics and write report.json."""
     report_path = artifact_path(lake_root, run_id, REPORT_FILE)
     root = lake_root.rstrip("/")
     rejections = _read_json(spark, artifact_path(lake_root, run_id, REJECTIONS_FILE))
