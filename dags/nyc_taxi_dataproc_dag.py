@@ -65,6 +65,10 @@ try:
     from airflow.sdk import TriggerRule
 except ImportError:
     from airflow.utils.trigger_rule import TriggerRule
+try:  # Airflow 3 Asset / Airflow 2 Dataset
+    from airflow.sdk import Asset
+except ImportError:
+    from airflow.datasets import Dataset as Asset
 
 from airflow.providers.google.cloud.operators.dataproc import (
     DataprocCreateClusterOperator,
@@ -131,6 +135,7 @@ TRIP_URI = f"gs://{BUCKET}/{RAW_PREFIX}/yellow"
 ZONE_URI = f"gs://{BUCKET}/{RAW_PREFIX}/reference/taxi_zone_lookup.csv"
 LAKE_URI = f"gs://{BUCKET}/{LAKE_PREFIX}"
 CODE_URI = f"gs://{BUCKET}/{CODE_PREFIX}"
+GOLD_DATASET = Asset(f"{LAKE_URI}/gold/gld_fact_trips")
 MODULES = ["common.py", "bronze.py", "silver.py", "gold.py", "report.py"]
 
 # Airflow 3 does not define ts_nodash for runs without a logical date, so derive
@@ -495,7 +500,7 @@ with DAG(
                 "evidence": [f"run_id={report_run_id}"], "gate_passed": False,
             }
 
-    @task(task_id="promote_gold")
+    @task(task_id="promote_gold", outlets=[GOLD_DATASET])
     def promote_gold(quality: dict, schema: dict, report_run_id: str, raw_files: list[str]) -> None:
         """Copy reviewed staged Gold tables to live paths. Only code checks the deterministic gate."""
         from google.cloud import storage

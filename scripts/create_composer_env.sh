@@ -54,10 +54,11 @@ echo "==> Installing agent dependencies"
 gcloud composer environments update "$ENV" --location "$REGION" \
   --update-pypi-packages-from-file=composer-requirements.txt --quiet
 
-echo "==> Deploying DAGs and agent tools"
+echo "==> Deploying DAGs, agent tools, and RAG package"
 DAGS_PREFIX="$(gcloud composer environments describe "$ENV" --location "$REGION" --format='value(config.dagGcsPrefix)')"
 gcloud storage cp dags/*.py "${DAGS_PREFIX}/"
 gcloud storage cp agents/*.py "${DAGS_PREFIX}/agents/"
+gcloud storage cp rag/*.py "${DAGS_PREFIX}/rag/"
 
 cat <<EOF
 

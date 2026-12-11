@@ -178,3 +178,21 @@ def test_skip_only_when_every_raw_file_was_promoted(promoted_months, should_run)
         else:
             with pytest.raises(AirflowSkipException):
                 download(params=params)
+
+
+def test_rag_dag_loads_and_wiring():
+    bag = _load_bag()
+    assert not bag.import_errors, bag.import_errors
+    rag_dag = bag.dags.get("nyc_taxi_gold_rag")
+    assert rag_dag is not None
+    assert set(rag_dag.task_ids) == {
+        "verify_gold_promoted",
+        "refresh_gold_rag",
+        "verify_rag_vector_search",
+    }
+    assert {"verify_gold_promoted"} == rag_dag.get_task("refresh_gold_rag").upstream_task_ids
+    assert {"refresh_gold_rag"} == rag_dag.get_task("verify_rag_vector_search").upstream_task_ids
+    assert rag_dag.get_task("refresh_gold_rag").retries >= 3
+
+    promote = _dag(bag).get_task("promote_gold")
+    assert any("gld_fact_trips" in str(outlet) for outlet in promote.outlets)

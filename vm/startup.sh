@@ -110,7 +110,7 @@ from google.cloud import storage
 
 root = Path(os.environ["AIRFLOW_HOME"])
 bucket = storage.Client(project=os.environ["GCP_PROJECT_ID"]).bucket(os.environ["GCS_BUCKET"])
-for prefix in ("dags", "agents"):
+for prefix in ("dags", "agents", "rag"):
     dest = root / prefix
     dest.mkdir(parents=True, exist_ok=True)
     wanted = set()
