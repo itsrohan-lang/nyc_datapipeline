@@ -21,9 +21,10 @@ promote -> cleanup`.
 - **Dataproc (Spark)** builds Bronze lineage, typed/validated/de-duplicated Silver, and Gold dimension + fact.
   Gold is written to `*_stage` first.
 - **GCS** holds raw files, the medallion layers and per-run report artifacts.
-- **BigQuery & LangChain Hybrid RAG (`rag/`)** sits downstream of promoted Gold: external tables (`gld_fact_trips`,
+- **BigQuery & LangChain Agentic RAG (`rag/`)** sits downstream of promoted Gold: external tables (`gld_fact_trips`,
   `gld_dim_taxi_zones`) plus a materialized `gld_monthly_summary` table in `asia-south1`, a `BigQueryVectorStore`
-  (`rag_knowledge_base`) indexed with Vertex `text-embedding-005`, and a guarded router + Text-to-SQL chain.
+  (`rag_knowledge_base`) indexed with Vertex `text-embedding-005`, and a bounded LangGraph ReAct agent with
+  BigQuery vector search, zone lookup, schema inspection, and read-only SQL tools.
   See [`docs/rag-architecture.md`](docs/rag-architecture.md).
 - **Agents are read-only advisors.** Schema-drift and quality reviews use Airflow 3 HITL review. Failure
   triage runs only when a task fails. Tool output is treated as untrusted, secret-scrubbed data; the agents
@@ -147,7 +148,7 @@ src/
   report.py        partial report artifacts + deterministic quality gate
 agents/tools.py                 read-only, secret-scrubbing tools for the agents
 evals/                          offline and saved-log Gemini triage evals
-rag/                            LangChain Hybrid RAG over promoted Gold (BigQuery Vector Search + guarded SQL)
+rag/                            LangGraph Agentic + Hybrid RAG over promoted Gold (BigQuery Vector Search + guarded SQL)
 dags/nyc_taxi_dataproc_dag.py   download -> cluster -> staged pipeline -> validate -> review -> promote -> cleanup
 dags/nyc_taxi_rag_dag.py        Asset-triggered RAG refresh after promote_gold
 scripts/                        setup_gcp.sh, run_local.sh, dataproc_once.sh, create_composer_env.sh, create_airflow_vm.sh, run_rag.sh
@@ -244,10 +245,10 @@ since been deleted as part of compute cleanup, so re-run the script to recreate 
   `gs://BUCKET/dags/`, `gs://BUCKET/agents/`, and `gs://BUCKET/rag/`. It also copies them into the managed Composer DAG bucket when
   that environment exists; after compute cleanup the step skips cleanly when `COMPOSER_ENV` is absent.
 
-## 6. Hybrid RAG over Promoted Gold (`rag/`)
+## 6. Agentic RAG over Promoted Gold (`rag/`)
 
-A LangChain + Google Cloud Hybrid RAG pipeline sits downstream of `promote_gold` (reading only promoted Gold tables
-with `_SUCCESS` markers and run reports in GCS):
+A LangChain + LangGraph + Google Cloud Agentic RAG pipeline sits downstream of `promote_gold` (reading only
+promoted Gold tables with `_SUCCESS` markers and run reports in GCS):
 
 - **BigQuery Gold & Rollup Layer (`rag/bq_tables.py`)**: Exposes `gld_dim_taxi_zones` and Hive-partitioned
   `gld_fact_trips` as BigQuery external tables in `asia-south1`, and materializes `gld_monthly_summary`
@@ -255,10 +256,11 @@ with `_SUCCESS` markers and run reports in GCS):
 - **BigQuery Vector Search (`rag/ingest.py`, `rag/documents.py`)**: Embeds compact Gold monthly/annual/borough
   summaries, the 265-zone lookup reference, scrubbed run reports (`report.json`), and BigQuery SQL schema guides
   via `GoogleGenerativeAIEmbeddings` (`text-embedding-005`) into `BigQueryVectorStore` (`rag_knowledge_base`).
-- **Guarded Hybrid Router + Text-to-SQL (`rag/chain.py`)**: Single-pass structured planner routes questions across
-  vector retrieval, read-only `dry_run`-capped BigQuery SQL (`5 GiB` max, with 1-shot SQL repair), or both, then
-  synthesizes grounded answers via OpenRouter (`OPENROUTER_API_KEY`, default `openai/gpt-4o-mini`), Google AI Studio
-  (`GEMINI_API_KEY`, default `gemini-2.5-flash`), or Vertex AI (`gemini-3.8-flash`).
+- **LangGraph ReAct Agent (`rag/agent.py`, `rag/chain.py`)**: `AgenticGoldRag` runs a bounded multi-step tool loop
+  (`search_gold_knowledge`, `list_taxi_zones`, `get_gold_table_schemas`, `run_gold_sql`) with automatic SQL
+  self-correction, a `5 GiB` BigQuery `dry_run` scan cap, and step-budget protection (`--mode structured` remains
+  available for single-pass routing). Configured via OpenRouter (`OPENROUTER_API_KEY`), Google AI Studio
+  (`GEMINI_API_KEY`), or Vertex AI (`gemini-3.8-flash`).
 - **Airflow Hook (`dags/nyc_taxi_rag_dag.py`)**: `nyc_taxi_dataproc.promote_gold` emits the `GOLD_DATASET` asset,
   triggering `nyc_taxi_gold_rag` (`verify_gold_promoted -> refresh_gold_rag -> verify_rag_vector_search`).
 

@@ -357,3 +357,136 @@ def test_hybrid_rag_routes_and_repairs_sql(monkeypatch):
     hits = hyb_rag.retrieve_only("JFK Airport", k=2)
     assert len(hits) == 1
     assert hits[0]["doc_type"] == "all" or hits[0]["content"] == "JFK Airport (location_id=132)"
+
+
+def test_agentic_rag_react_loop_handles_multi_hop_and_sql_repair():
+    pytest.importorskip("langgraph")
+    pytest.importorskip("langchain_core")
+    pytest.importorskip("google.cloud.bigquery")
+    from langchain_core.documents import Document
+    from langchain_core.messages import AIMessage
+    from langchain_core.runnables import RunnableLambda
+
+    from rag.agent import AgenticGoldRag
+
+    class FakeVectorStore:
+        def similarity_search_with_score(self, query, filter=None, k=5):
+            return [
+                (
+                    Document(
+                        page_content="Run r1: Quality gate passed=True.",
+                        metadata={"doc_type": "run_report", "source": "gs://b/r1", "month": "", "run_id": "r1"},
+                    ),
+                    0.15,
+                )
+            ]
+
+    class FakeRow(dict):
+        pass
+
+    class FakeResult:
+        def __init__(self, rows, cols):
+            self.schema = [SimpleNamespace(name=c) for c in cols]
+            self._rows = rows
+
+        def __iter__(self):
+            return iter(self._rows)
+
+    class FakeBQ:
+        def query(self, sql, job_config=None, location=None):
+            if job_config.dry_run:
+                return SimpleNamespace(total_bytes_processed=1024)
+            if "gld_dim_taxi_zones" in sql:
+                rows = [FakeRow(location_id=1, borough="EWR", zone="Newark Airport", service_zone="EWR")]
+                return SimpleNamespace(
+                    total_bytes_processed=512,
+                    result=lambda max_results=None: FakeResult(rows, ["location_id", "borough", "zone", "service_zone"]),
+                )
+            rows = [FakeRow(trips=5778)]
+            return SimpleNamespace(
+                total_bytes_processed=2048,
+                result=lambda max_results=None: FakeResult(rows, ["trips"]),
+            )
+
+    class FakeAgentLLM:
+        def __init__(self):
+            self.turn = 0
+
+        def bind_tools(self, _tools):
+            def _call(_messages):
+                self.turn += 1
+                if self.turn == 1:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"id": "c1", "name": "list_taxi_zones", "args": {"search_term": "Newark"}},
+                            {"id": "c2", "name": "search_gold_knowledge", "args": {"query": "quality gate", "doc_type": "run_report"}},
+                        ],
+                    )
+                if self.turn == 2:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[{"id": "c3", "name": "run_gold_sql", "args": {"sql": "DROP TABLE gld_fact_trips"}}],
+                    )
+                if self.turn == 3:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "id": "c4",
+                                "name": "run_gold_sql",
+                                "args": {"sql": "SELECT SUM(trip_count) AS trips FROM gld_monthly_summary WHERE pickup_zone = 'Newark Airport'"},
+                            }
+                        ],
+                    )
+                return AIMessage(content="Newark Airport had 5,778 trips and quality gate passed.")
+
+            return RunnableLambda(_call)
+
+        def invoke(self, _messages):
+            return AIMessage(content="Fallback summary.")
+
+    rag = AgenticGoldRag(RagConfig(), llm=FakeAgentLLM(), vector_store=FakeVectorStore(), bq_client=FakeBQ(), max_steps=6)
+    ans = rag.invoke("Check Newark Airport trips and run quality.")
+    assert ans.route == "agentic:hybrid"
+    assert ans.answer == "Newark Airport had 5,778 trips and quality gate passed."
+    assert len(ans.tool_trace) == 4
+    assert ans.sql_queries == ["SELECT SUM(trip_count) AS trips FROM gld_monthly_summary WHERE pickup_zone = 'Newark Airport'"]
+    assert ans.sql_rows == [{"trips": 5778}]
+    assert ans.sql_error is None
+    assert ans.sources[0]["run_id"] == "r1"
+
+
+def test_agentic_rag_respects_max_steps_budget():
+    pytest.importorskip("langgraph")
+    pytest.importorskip("langchain_core")
+    pytest.importorskip("google.cloud.bigquery")
+    from langchain_core.messages import AIMessage
+    from langchain_core.runnables import RunnableLambda
+
+    from rag.agent import AgenticGoldRag
+
+    class LoopingLLM:
+        def bind_tools(self, _tools):
+            return RunnableLambda(
+                lambda _msgs: AIMessage(
+                    content="",
+                    tool_calls=[{"id": "loop", "name": "get_gold_table_schemas", "args": {}}],
+                )
+            )
+
+        def invoke(self, _msgs):
+            return AIMessage(content="Stopped cleanly at step budget.")
+
+    class FakeBQ:
+        def get_table(self, table_id):
+            return SimpleNamespace(schema=[SimpleNamespace(name="trip_count", field_type="INTEGER")], description="")
+
+    class FakeVectorStore:
+        def similarity_search_with_score(self, query, filter=None, k=5):
+            return []
+
+    rag = AgenticGoldRag(RagConfig(), llm=LoopingLLM(), vector_store=FakeVectorStore(), bq_client=FakeBQ(), max_steps=2)
+    ans = rag.invoke("Any question")
+    assert ans.answer == "Stopped cleanly at step budget."
+    assert len(ans.tool_trace) == 2

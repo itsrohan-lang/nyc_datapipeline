@@ -1,4 +1,4 @@
-# Gold Hybrid RAG Architecture (`rag/`)
+# Gold Agentic RAG Architecture (`rag/`)
 
 The RAG pipeline sits downstream of `promote_gold` and reads **only** promoted Gold tables in GCS (verified via `_SUCCESS` markers) plus per-run quality reports (`medallion/reports/<run_id>/report.json`).
 
@@ -15,10 +15,17 @@ gs://nyc_taxi_51124112026/medallion/
                                  `rag_knowledge_base` (BigQueryVectorStore, COSINE, `text-embedding-005`)
                                                │
                                                ▼
-User Query ─▶ `HybridGoldRag` Planner ─┬─ `vector` ─▶ BigQuery Vector Search
-                                       ├─ `sql`    ─▶ Guarded Read-Only BigQuery SQL (+ 1-shot repair)
-                                       └─ `hybrid` ─▶ Vector Search + BigQuery SQL ─▶ Grounded Answer
+User Query ─▶ `AgenticGoldRag` (LangGraph ReAct loop, max_steps=6)
+                ├── `search_gold_knowledge`   (BigQuery Vector Search)
+                ├── `list_taxi_zones`         (265-zone entity resolution)
+                ├── `get_gold_table_schemas`  (live BigQuery schemas)
+                └── `run_gold_sql`            (guarded read-only SQL, 5 GiB cap, auto self-repair)
+                │
+                ▼
+         Grounded `RagAnswer` (with `tool_trace`, `sql_queries`, and `sources`)
 ```
+
+> Both `--mode agentic` (`AgenticGoldRag` in `rag/agent.py`, default) and `--mode structured` (`HybridGoldRag` in `rag/chain.py`) are supported.
 
 ## BigQuery Dataset & Tables (`nyc_taxi_rag`, `asia-south1`)
 

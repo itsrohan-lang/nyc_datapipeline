@@ -1,10 +1,12 @@
-"""CLI entrypoint for ingesting and querying the NYC Taxi Gold Hybrid RAG pipeline."""
+"""CLI entrypoint for ingesting and querying the NYC Taxi Gold Agentic/Hybrid RAG pipeline."""
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from typing import Any
 
+from rag.agent import AgenticGoldRag
 from rag.chain import HybridGoldRag
 from rag.config import RagConfig
 from rag.ingest import ingest_pipeline
@@ -12,7 +14,7 @@ from rag.ingest import ingest_pipeline
 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI subcommands for ingest, one-shot query, and interactive chat."""
-    parser = argparse.ArgumentParser(description="NYC Taxi Gold Hybrid RAG CLI")
+    parser = argparse.ArgumentParser(description="NYC Taxi Gold Agentic RAG CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     ingest_cmd = sub.add_parser("ingest", help="Sync BigQuery Gold tables and rebuild vector store")
@@ -22,29 +24,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip recreating BigQuery external/summary tables and only rebuild vector embeddings",
     )
 
-    query_cmd = sub.add_parser("query", help="Ask a single question against the Hybrid RAG pipeline")
+    query_cmd = sub.add_parser("query", help="Ask a single question against the Agentic/Hybrid RAG pipeline")
     query_cmd.add_argument("question", help="Natural language question")
     query_cmd.add_argument("--k", type=int, default=5, help="Top-k documents to retrieve")
     query_cmd.add_argument(
+        "--mode",
+        choices=["agentic", "structured"],
+        default="agentic",
+        help="Execution mode: multi-step LangGraph ReAct agent ('agentic') or single-pass router ('structured')",
+    )
+    query_cmd.add_argument("--max-steps", type=int, default=6, help="Max LangGraph agent reasoning steps")
+    query_cmd.add_argument(
         "--retrieve-only",
         action="store_true",
-        help="Return top BigQuery Vector Search hits without calling Gemini",
+        help="Return top BigQuery Vector Search hits without calling the LLM",
     )
     query_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit full JSON output")
 
-    chat_cmd = sub.add_parser("chat", help="Interactive Q&A loop over the Gold Hybrid RAG pipeline")
+    chat_cmd = sub.add_parser("chat", help="Interactive Q&A loop over the Gold Agentic/Hybrid RAG pipeline")
     chat_cmd.add_argument("--k", type=int, default=5, help="Top-k documents to retrieve")
+    chat_cmd.add_argument("--mode", choices=["agentic", "structured"], default="agentic")
+    chat_cmd.add_argument("--max-steps", type=int, default=6, help="Max LangGraph agent reasoning steps")
     return parser
 
 
-def _print_answer(result, *, as_json: bool = False) -> None:
+def _print_answer(result: Any, *, as_json: bool = False) -> None:
     if as_json:
         print(json.dumps(result.to_dict(), indent=2))
         return
     print(f"[route={result.route}] {result.routing_reason}\n")
     print(result.answer)
-    if result.sql_query:
-        print(f"\n--- SQL ({result.sql_bytes_processed:,} bytes) ---\n{result.sql_query}")
+    queries = getattr(result, "sql_queries", None) or ([result.sql_query] if result.sql_query else [])
+    if queries:
+        print(f"\n--- SQL ({len(queries)} query/queries, {result.sql_bytes_processed:,} bytes) ---")
+        for idx, query in enumerate(queries, start=1):
+            prefix = f"[{idx}] " if len(queries) > 1 else ""
+            print(f"{prefix}{query}")
     if result.sql_error:
         print(f"\n[SQL error] {result.sql_error}", file=sys.stderr)
     if result.sources:
@@ -71,7 +86,7 @@ def _is_vertex_billing_error(exc: Exception) -> bool:
     return "403" in msg and ("permission_denied" in msg or "paid billing account" in msg)
 
 
-def _handle_llm_error(rag: HybridGoldRag, question: str, exc: Exception, *, k: int, as_json: bool) -> int:
+def _handle_llm_error(rag: Any, question: str, exc: Exception, *, k: int, as_json: bool) -> int:
     if not _is_vertex_billing_error(exc):
         raise exc
     print(
@@ -90,6 +105,12 @@ def _handle_llm_error(rag: HybridGoldRag, question: str, exc: Exception, *, k: i
     return 1
 
 
+def _build_runner(cfg: RagConfig, *, mode: str, k: int, max_steps: int) -> Any:
+    if mode == "structured":
+        return HybridGoldRag(cfg, k=k)
+    return AgenticGoldRag(cfg, k=k, max_steps=max_steps)
+
+
 def main(argv: list[str] | None = None) -> None:
     """CLI entrypoint for ingest, query, and chat modes."""
     args = build_parser().parse_args(argv)
@@ -100,7 +121,7 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(summary, indent=2))
         return
 
-    rag = HybridGoldRag(cfg, k=args.k)
+    rag = _build_runner(cfg, mode=args.mode, k=args.k, max_steps=args.max_steps)
     if args.command == "query":
         if args.retrieve_only:
             _print_retrieval_hits(rag.retrieve_only(args.question, k=args.k), as_json=args.as_json)
@@ -113,7 +134,7 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.command == "chat":
-        print("NYC Taxi Gold Hybrid RAG chat (type 'exit' or 'quit' to stop)")
+        print(f"NYC Taxi Gold RAG chat (mode={args.mode}; type 'exit' or 'quit' to stop)")
         while True:
             try:
                 question = input("\n> ").strip()

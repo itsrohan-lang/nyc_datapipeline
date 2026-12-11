@@ -62,6 +62,8 @@ class RagAnswer:
     sql_bytes_processed: int = 0
     sql_error: str | None = None
     sources: list[dict[str, Any]] = field(default_factory=list)
+    tool_trace: list[dict[str, Any]] = field(default_factory=list)
+    sql_queries: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -387,9 +389,21 @@ class HybridGoldRag:
             sql_bytes_processed=sql_result.bytes_processed if sql_result else 0,
             sql_error=sql_error,
             sources=sources,
+            sql_queries=[sql_query] if (sql_result and sql_query) else [],
         )
 
 
-def ask_rag(question: str, cfg: RagConfig | None = None, *, k: int = 5) -> RagAnswer:
-    """Convenience wrapper to answer one question against the Gold Hybrid RAG pipeline."""
-    return HybridGoldRag(cfg, k=k).invoke(question)
+def ask_rag(
+    question: str,
+    cfg: RagConfig | None = None,
+    *,
+    k: int = 5,
+    mode: str = "agentic",
+    max_steps: int = 6,
+) -> RagAnswer:
+    """Answer one question using the LangGraph Agentic RAG ('agentic') or single-pass router ('structured')."""
+    if mode == "structured":
+        return HybridGoldRag(cfg, k=k).invoke(question)
+    from rag.agent import AgenticGoldRag
+
+    return AgenticGoldRag(cfg, k=k, max_steps=max_steps).invoke(question)
